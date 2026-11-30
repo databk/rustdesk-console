@@ -232,7 +232,7 @@ jobs:
         env:
           APP_VERSION: ${{ needs.changelog.outputs.version }}
           SOURCE_COMMIT: ${{ needs.changelog.outputs.source_commit }}
-        run: node --test scripts/prepare-sea-archive.test.mjs && npm run build:sea
+        run: node --test scripts/*.test.mjs && npm run build:sea
 
       - name: Build SEA on the Linux glibc baseline
         if: runner.os == 'Linux'
@@ -245,7 +245,7 @@ jobs:
             -v "$PWD":/workspace \
             -w /workspace \
             node:24-bookworm \
-            sh -c 'npm ci && node --test scripts/prepare-sea-archive.test.mjs && npm run build:sea'
+            sh -c 'npm ci && node --test scripts/*.test.mjs && npm run build:sea'
 
       - name: Create archive (tar.gz)
         if: runner.os != 'Windows'
@@ -296,7 +296,7 @@ jobs:
             -v "$PWD":/workspace \
             -w /workspace \
             node:24-alpine \
-            sh -c 'apk add --no-cache python3 make g++ bash tar && npm ci && node --test scripts/prepare-sea-archive.test.mjs && npm run build:sea && cd dist-sea && tar czf ../rustdesk-console-${{ matrix.target }}.tar.gz .'
+            sh -c 'apk add --no-cache python3 make g++ bash tar && npm ci && node --test scripts/*.test.mjs && npm run build:sea && cd dist-sea && tar czf ../rustdesk-console-${{ matrix.target }}.tar.gz .'
 
       - name: Upload to release
         uses: softprops/action-gh-release@v3
