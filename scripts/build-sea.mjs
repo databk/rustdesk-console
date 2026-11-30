@@ -13,7 +13,9 @@ import { execFileSync, execSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { injectSeaElf } from './inject-sea-elf.mjs';
 import { prepareSeaArchive } from './prepare-sea-archive.mjs';
+import { verifySeaRuntime } from './verify-sea-runtime.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -121,6 +123,7 @@ if (runtimeBundle) {
 console.log('\n[4/6] Preparing executable...');
 const exePath = path.join(rootDir, exeName);
 fs.copyFileSync(process.execPath, exePath);
+if (!isWindows) fs.chmodSync(exePath, 0o755);
 console.log(`  Copied Node.js binary -> ${exeName}`);
 
 // Remove signature on Windows (Node binary is code-signed)
@@ -152,9 +155,19 @@ if (isMacos) {
 }
 
 if (!runtimeBundle) {
-  run(
-    `npx postject "${exeName}" NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2`,
-  );
+  if (process.platform === 'linux') {
+    fs.writeFileSync(
+      exePath,
+      injectSeaElf(
+        fs.readFileSync(exePath),
+        fs.readFileSync(path.join(rootDir, 'sea-prep.blob')),
+      ),
+    );
+  } else {
+    run(
+      `npx postject "${exeName}" NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2`,
+    );
+  }
 }
 
 // Re-sign ad-hoc on macOS so the modified binary can run
@@ -308,6 +321,13 @@ if (
 }
 
 prepareSeaArchive(distDir);
+
+if (!runtimeBundle) {
+  console.log(
+    '\nVerifying the final archived bundle, SQLite, sharp and migration CLI...',
+  );
+  verifySeaRuntime(path.join(distDir, exeName));
+}
 if (runtimeBundle || process.argv.includes('--verify')) {
   execFileSync(process.execPath, ['scripts/test-runtime.mjs', distDir], {
     cwd: rootDir,
