@@ -6,14 +6,35 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci
+# Install dependencies (native addon install scripts are not needed for tsc)
+RUN npm ci --ignore-scripts
 
 # Copy source code
 COPY . .
 
 # Build the application
 RUN npm run build
+
+# Production dependencies stage
+FROM node:24-alpine AS deps
+
+WORKDIR /app
+
+# Keep native build tools in this discarded stage so sqlite3 can fall back to
+# node-gyp if GitHub Releases prebuild downloads hit transient rate limits.
+RUN apk add --no-cache python3 make g++
+
+# Copy package files
+COPY package*.json ./
+
+# Install only production dependencies and strip any intermediate node-gyp
+# artifacts if a source fallback build occurred.
+RUN npm ci --omit=dev && \
+    test -f node_modules/sqlite3/build/Release/node_sqlite3.node && \
+    mv node_modules/sqlite3/build/Release/node_sqlite3.node /tmp/node_sqlite3.node && \
+    rm -rf node_modules/sqlite3/build && \
+    mkdir -p node_modules/sqlite3/build/Release && \
+    mv /tmp/node_sqlite3.node node_modules/sqlite3/build/Release/node_sqlite3.node
 
 # Production stage
 FROM node:24-alpine AS production
@@ -25,11 +46,9 @@ WORKDIR /app
 RUN apk add --no-cache docker-cli docker-cli-compose mariadb-client \
     mariadb-connector-c util-linux ca-certificates tar su-exec iproute2
 
-# Copy package files
+# Copy package files and production dependencies from deps stage
 COPY package*.json ./
-
-# Install only production dependencies
-RUN npm ci --omit=dev
+COPY --from=deps /app/node_modules ./node_modules
 
 # Copy built application from builder stage
 COPY --from=builder /app/dist ./dist
@@ -37,6 +56,9 @@ COPY deployment/compose-bootstrap.mjs ./deployment/compose-bootstrap.mjs
 COPY deployment/docker-entrypoint.sh /usr/local/bin/console-entrypoint
 RUN chmod 755 /usr/local/bin/console-entrypoint
 COPY network/tcp-observation.js ./network/
+
+# Verify native addons (sqlite3, sharp) load cleanly in the final runtime image
+RUN node dist/main.js self-test
 
 # Expose the application port
 EXPOSE 3000
