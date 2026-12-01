@@ -1,10 +1,39 @@
 import { promises as fs } from 'node:fs';
-import { isAbsolute, posix, resolve } from 'node:path';
+import { isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { Installation } from './contracts';
 import { assert } from './errors';
 import { readJson } from './io';
 import { UUID } from './store';
 import { STABLE_VERSION, assertArtifact } from './manifest';
+
+function pathsOverlap(first: string, second: string): boolean {
+  const check = (root: string, candidate: string) => {
+    const rel = relative(root, candidate);
+    return (
+      rel === '' ||
+      (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))
+    );
+  };
+  return check(first, second) || check(second, first);
+}
+
+export async function assertProtectedStateDir(stateDir: string): Promise<void> {
+  if (
+    process.platform === 'linux' &&
+    typeof process.getuid === 'function' &&
+    process.getuid() === 0
+  ) {
+    const stat = await fs.lstat(stateDir);
+    assert(
+      stat.isDirectory() &&
+        !stat.isSymbolicLink() &&
+        stat.uid === 0 &&
+        (stat.mode & 0o077) === 0,
+      'INSTALLATION_PERMISSIONS',
+      'The updater state directory must be root-owned with 0700 permissions.',
+    );
+  }
+}
 export const installationPath = () =>
   process.env.SYSTEM_UPDATE_INSTALLATION ??
   '/etc/rustdesk-console/installation.json';
@@ -39,12 +68,11 @@ export function validateInstallation(installation: Installation): void {
     );
   const data = resolve(installation.dataDir);
   const state = resolve(installation.stateDir);
+  const maintenance = resolve(installation.maintenanceFile);
   assert(
-    data !== state &&
-      !state.startsWith(data + '/') &&
-      !data.startsWith(state + '/'),
+    !pathsOverlap(data, state) && !pathsOverlap(data, maintenance),
     'STATE_NOT_ISOLATED',
-    'Updater state must be outside the business recovery set.',
+    'Updater state and maintenance fence must be outside the business recovery set.',
   );
   for (const component of ['backend', 'web'] as const) {
     const current = installation.current?.[component];

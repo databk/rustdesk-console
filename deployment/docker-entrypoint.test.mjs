@@ -50,7 +50,17 @@ test(
         `
     id -u
     id -g
-    sqlite3 "$DATA_DIR/rustdesk-console.db" "CREATE TABLE sentinel(value TEXT); INSERT INTO sentinel VALUES ('managed');"
+    node -e '
+      const sqlite3 = require("/app/node_modules/sqlite3");
+      const db = new sqlite3.Database(process.env.DATA_DIR + "/rustdesk-console.db");
+      db.serialize(() => {
+        db.run("CREATE TABLE sentinel(value TEXT)");
+        db.run("INSERT INTO sentinel VALUES (?)", ["managed"], (err) => {
+          if (err) { console.error(err); process.exit(1); }
+          db.close((closeErr) => { if (closeErr) { console.error(closeErr); process.exit(1); } });
+        });
+      });
+    '
     printf 'managed\n' > "$DATA_DIR/business.txt"
     test ! -r "$TEST_STATE"
     test ! -w "$TEST_STATE"

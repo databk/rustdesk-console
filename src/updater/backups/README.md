@@ -16,7 +16,8 @@ business traffic and never report the whole update as successful.
 
 ## Default client installation contract
 
-- Install `sqlite3` >= 3.30 with the standard updater image / Linux installer.
+- SQLite backups use the bundled native `sqlite3` online backup API (>= 3.30),
+  requiring no external `sqlite3` CLI package.
 - Install a matching `mysql` + `mysqldump` 8.0 / 8.4 pair, or matching
   `mariadb` + `mariadb-dump` clients from MariaDB 10.11+ or 11.x. MariaDB aliases
   `mysql` / `mysqldump` are detected by their version output. Client authentication
@@ -34,8 +35,8 @@ business traffic and never report the whole update as successful.
 ## SQLite
 
 The configured SQLite file must be directly inside the managed data directory.
-Backup invokes the SQLite CLI `.backup` API against the database, including
-committed WAL contents. It never makes an online copy of only the `.db` file.
+Backup invokes the bundled SQLite native online backup API against the database,
+including committed WAL contents. It never makes an online copy of only the `.db` file.
 Source and backup must pass `PRAGMA integrity_check`; the backup and business
 files are hashed and synchronized before publishing the immutable snapshot.
 

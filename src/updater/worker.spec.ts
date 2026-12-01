@@ -257,4 +257,16 @@ describe('durable worker failure and decision boundaries', () => {
       'recovery_required',
     );
   });
+  test('read-only backup validation failure during recover does not mark restore_data as intent', async () => {
+    const { jobId } = await context.accept();
+    context.deployment.verify.mockRejectedValueOnce(new Error('target failed'));
+    context.backup.validate
+      .mockResolvedValueOnce(undefined) // initial backup validation succeeds
+      .mockRejectedValueOnce(new Error('temporary read error')); // validation during recover fails
+    await new UpdateWorker(context.planner).run(jobId);
+    const failed = await context.store.job(jobId);
+    expect(failed.view.status).toBe('recovery_required');
+    expect(failed.operations.restore_data).toBeUndefined();
+    expect(context.backup.restore).not.toHaveBeenCalled();
+  });
 });

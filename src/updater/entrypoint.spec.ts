@@ -111,4 +111,29 @@ describe('host recover command schedules the existing supervised worker', () => 
       record.view.jobId,
     );
   });
+
+  test('recover short-circuits terminal jobs and clears stale failure fields on recovery_required jobs', async () => {
+    const record = await recoveryJob();
+    record.view.status = 'succeeded';
+    record.view.finishedAt = '2026-01-01T00:00:00.000Z';
+    record.view.resultCode = 'UPDATED';
+    await context.store.saveJob(record);
+    await updaterMain('recover');
+    expect(context.deployment.startWorker).not.toHaveBeenCalled();
+
+    record.view.status = 'recovery_required';
+    record.view.finishedAt = '2026-01-01T00:00:00.000Z';
+    record.view.resultCode = 'RECOVERY_REQUIRED';
+    record.view.recoveryGuidance = 'Run host recovery';
+    await context.store.saveJob(record);
+    await updaterMain('recover');
+    const updated = await context.store.job(record.view.jobId);
+    expect(updated.view.status).toBe('running');
+    expect(updated.view.finishedAt).toBeNull();
+    expect(updated.view.resultCode).toBeNull();
+    expect(updated.view.recoveryGuidance).toBeNull();
+    expect(context.deployment.startWorker).toHaveBeenCalledWith(
+      record.view.jobId,
+    );
+  });
 });

@@ -69,9 +69,19 @@ export class Planner {
     const createdAt = new Date();
     const blockers = await this.blockers();
     const targets = structuredClone(this.installation.current);
-    for (const component of ['backend', 'web'] as const) {
+    const componentsList = ['backend', 'web'] as const;
+    const latestResults = await Promise.allSettled(
+      componentsList.map((component) => this.catalog.latest(component)),
+    );
+    for (let i = 0; i < componentsList.length; i++) {
+      const component = componentsList[i];
+      const result = latestResults[i];
+      if (result.status === 'rejected') {
+        blockers.push(safeError(result.reason).blocker());
+        continue;
+      }
       try {
-        const manifest = await this.catalog.latest(component);
+        const manifest = result.value;
         if (compareVersions(manifest.version, targets[component].version) > 0)
           targets[component] = {
             version: manifest.version,

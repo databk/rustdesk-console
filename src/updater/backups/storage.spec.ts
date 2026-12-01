@@ -162,7 +162,7 @@ describe('private backup snapshot and business files', () => {
     await expect(
       restoreFiles({ ...context, servicesStopped: false }, saved, manifest),
     ).rejects.toMatchObject({ code: 'BACKUP_MAINTENANCE_REQUIRED' });
-    const sqlite = new SqliteBackupAdapter(jest.fn());
+    const sqlite = new SqliteBackupAdapter();
     await expect(
       sqlite.backup({ ...context, servicesStopped: false }),
     ).rejects.toMatchObject({ code: 'BACKUP_MAINTENANCE_REQUIRED' });

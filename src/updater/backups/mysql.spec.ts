@@ -415,4 +415,26 @@ describe('MySQL backup adapter safety and recovery contract', () => {
     });
     expect(calls).toHaveLength(0);
   });
+  it('omits --no-login-paths on Oracle MySQL 8.0 clients and enables get-server-public-key when TLS is disabled', async () => {
+    const adapter80 = new MysqlBackupAdapter(async (command) => {
+      calls.push(command);
+      if (command.args.includes('--version'))
+        return 'mysql  Ver 8.0.41-0ubuntu0.24.04.1 for Linux on x86_64';
+      const optionFile = command.args[0].replace('--defaults-file=', '');
+      options.push(await fs.readFile(optionFile, 'utf8'));
+      return runner(command);
+    });
+    expect(await adapter80.preflight(context)).toEqual([]);
+    await adapter80.backup(context);
+    expect(
+      calls
+        .filter((c) => !c.args.includes('--version'))
+        .every((c) => !c.args.includes('--no-login-paths')),
+    ).toBe(true);
+    expect(
+      calls.some((c) => c.executable === 'mysqldump' && Boolean(c.outputFile)),
+    ).toBe(true);
+    expect(options[0]).toContain('ssl-mode=DISABLED');
+    expect(options[0]).toContain('get-server-public-key=1');
+  });
 });

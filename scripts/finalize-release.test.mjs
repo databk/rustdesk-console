@@ -65,6 +65,7 @@ function fixture(t) {
 
 test('finalizes only a complete matching release with exact digests', (t) => {
   const input = fixture(t);
+  input.docker.acrDigest = 'sha256:' + 'd'.repeat(64);
   const manifest = finalize(input);
   assert.equal(manifest.artifacts.length, 6);
   assert.equal(manifest.sourceCommit, input.docker.sourceCommit);
@@ -72,6 +73,7 @@ test('finalizes only a complete matching release with exact digests', (t) => {
     manifest.artifacts[4].url,
     'ghcr.io/databk/rustdesk-console@' + input.docker.digest,
   );
+  assert.equal(manifest.artifacts[4].acrSha256, 'd'.repeat(64));
   assert.equal(
     manifest.artifacts[0].sha256,
     input.release.assets[0].digest.slice(7),
@@ -143,6 +145,18 @@ for (const [label, mutate] of [
     'implicit compatibility',
     (i) => {
       i.peerRange = '^1';
+    },
+  ],
+  [
+    'non-string ACR digest',
+    (i) => {
+      i.docker.acrDigest = ['sha256:' + 'd'.repeat(64)];
+    },
+  ],
+  [
+    'malformed ACR digest',
+    (i) => {
+      i.docker.acrDigest = 'sha256:short';
     },
   ],
 ]) {

@@ -47,6 +47,12 @@ export function finalize({
     docker.size <= 0
   )
     throw new Error('Missing immutable Docker descriptor');
+  if (
+    docker.acrDigest !== undefined &&
+    (typeof docker.acrDigest !== 'string' ||
+      !/^sha256:[a-f0-9]{64}$/.test(docker.acrDigest))
+  )
+    throw new Error('Invalid ACR Docker descriptor');
   const artifacts = targets.map(([target, arch, libc]) => {
     const name = `rustdesk-console-${target}.tar.gz`;
     const file = join(artifactsDir, name);
@@ -97,6 +103,7 @@ export function finalize({
       url: `ghcr.io/databk/rustdesk-console@${docker.digest}`,
       sha256: docker.digest.slice(7),
       size: docker.size,
+      ...(docker.acrDigest ? { acrSha256: docker.acrDigest.slice(7) } : {}),
     });
   }
   return {

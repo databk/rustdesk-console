@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { atomicWrite, missing } from './io';
 import { UpdateError } from './errors';
 export interface MaintenanceState {
@@ -15,6 +15,18 @@ export function readMaintenance(
 ): MaintenanceState | null {
   if (!path) return null;
   try {
+    const stat = lstatSync(path);
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      (process.platform !== 'win32' && (stat.mode & 0o022) !== 0) ||
+      (process.platform === 'linux' &&
+        typeof process.getuid === 'function' &&
+        process.getuid() === 0 &&
+        stat.uid !== 0)
+    ) {
+      throw new Error('unsafe maintenance file');
+    }
     const state = JSON.parse(readFileSync(path, 'utf8')) as MaintenanceState;
     if (
       state.schemaVersion !== 1 ||
@@ -56,5 +68,6 @@ export async function writeMaintenance(
     path,
     { schemaVersion: 1, jobId, active, allowStart } satisfies MaintenanceState,
     0o644,
+    0o755,
   );
 }

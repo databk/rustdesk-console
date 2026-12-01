@@ -15,6 +15,7 @@ import {
   beginSnapshot,
   checkSpace,
   completeSnapshot,
+  contextExcluded,
   copyFiles,
   noLinks,
   readSnapshot,
@@ -29,6 +30,8 @@ interface Client {
   dump: string;
   family: 'mysql' | 'mariadb';
   version: string;
+  major: number;
+  minor: number;
 }
 interface Session {
   client: Client;
@@ -209,7 +212,14 @@ export class MysqlBackupAdapter implements BackupAdapter {
         'MYSQL_CLIENT_MISMATCH',
         'The database and dump clients must use the same supported release series.',
       );
-      return { mysql, dump, family: a.family, version: a.version };
+      return {
+        mysql,
+        dump,
+        family: a.family,
+        version: a.version,
+        major: a.major,
+        minor: a.minor,
+      };
     }
     throw new UpdateError(
       'MYSQL_CLIENT_UNAVAILABLE',
@@ -270,10 +280,11 @@ export class MysqlBackupAdapter implements BackupAdapter {
                 `ssl-verify-server-cert=${config.tls.rejectUnauthorized ? '1' : '0'}`,
               ]),
         );
-      } else
-        settings.push(
-          client.family === 'mysql' ? 'ssl-mode=DISABLED' : 'ssl=0',
-        );
+      } else if (client.family === 'mysql') {
+        settings.push('ssl-mode=DISABLED', 'get-server-public-key=1');
+      } else {
+        settings.push('ssl=0');
+      }
       await fs.writeFile(optionFile, settings.join('\n') + '\n', {
         flag: 'wx',
         mode: 0o600,
@@ -284,10 +295,18 @@ export class MysqlBackupAdapter implements BackupAdapter {
       await fs.rm(home, { recursive: true, force: true });
     }
   }
+  private supportsNoLoginPaths(client: Client): boolean {
+    return (
+      client.family === 'mysql' &&
+      (client.major > 8 || (client.major === 8 && client.minor >= 2))
+    );
+  }
   private args(session: Session): string[] {
     return [
       `--defaults-file=${session.optionFile}`,
-      ...(session.client.family === 'mysql' ? ['--no-login-paths'] : []),
+      ...(this.supportsNoLoginPaths(session.client)
+        ? ['--no-login-paths']
+        : []),
       '--batch',
       '--raw',
       '--skip-column-names',
@@ -564,7 +583,7 @@ export class MysqlBackupAdapter implements BackupAdapter {
     try {
       await this.session(context, async (session) => {
         const inventory = await this.inspect(session, context.servicesStopped);
-        await checkSpace(context, inventory.bytes * 3);
+        await checkSpace(context, inventory.bytes);
       });
       return [];
     } catch (error) {
@@ -575,7 +594,7 @@ export class MysqlBackupAdapter implements BackupAdapter {
     requireStopped(context);
     return this.session(context, async (session) => {
       const inventory = await this.inspect(session, true);
-      await checkSpace(context, inventory.bytes * 3);
+      await checkSpace(context, inventory.bytes);
       const before = await this.proof(session, inventory);
       const staging = await beginSnapshot(context);
       const file = join(staging, 'database.sql');
@@ -585,7 +604,9 @@ export class MysqlBackupAdapter implements BackupAdapter {
           `--defaults-file=${session.optionFile}`,
           ...(session.client.family === 'mysql'
             ? [
-                '--no-login-paths',
+                ...(this.supportsNoLoginPaths(session.client)
+                  ? ['--no-login-paths']
+                  : []),
                 '--set-gtid-purged=OFF',
                 '--column-statistics=0',
               ]
@@ -619,10 +640,11 @@ export class MysqlBackupAdapter implements BackupAdapter {
         'MYSQL_CONCURRENT_WRITE',
         'The application schema changed during backup.',
       );
-      const files = await scanFiles(context.dataDir);
+      const excluded = contextExcluded(context);
+      const files = await scanFiles(context.dataDir, excluded);
       await copyFiles(context.dataDir, join(staging, 'files'), files);
       assert(
-        JSON.stringify(await scanFiles(context.dataDir)) ===
+        JSON.stringify(await scanFiles(context.dataDir, excluded)) ===
           JSON.stringify(files),
         'BACKUP_CONCURRENT_WRITE',
         'Business files changed while the application was stopped.',
@@ -713,7 +735,14 @@ export class MysqlBackupAdapter implements BackupAdapter {
         'MYSQL_SCHEMA_CHANGED',
         'The schema character set changed since this snapshot was taken.',
       );
-      await checkSpace(context, manifest.databaseSize);
+      const snapshotFileBytes = manifest.files.reduce(
+        (sum, entry) => sum + (entry.kind === 'file' ? entry.size : 0),
+        0,
+      );
+      await checkSpace(context, 0, undefined, 1, {
+        files: snapshotFileBytes,
+        database: 0,
+      });
       const schema = quote(session.config.database);
       const cleanup = [
         'SET SESSION FOREIGN_KEY_CHECKS=0;',

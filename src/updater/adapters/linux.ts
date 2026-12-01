@@ -181,6 +181,12 @@ export class LinuxDeployment implements DeploymentAdapter {
           'BUNDLE_INCOMPLETE',
           'The complete release executable is missing.',
         );
+        if (change.component === 'backend') {
+          await this.command(executable, ['self-test'], {
+            cwd: staging,
+            timeout: 60_000,
+          });
+        }
         await atomicWrite(join(staging, '.updater-integrity.json'), {
           sha256: target.artifact.sha256,
         });
