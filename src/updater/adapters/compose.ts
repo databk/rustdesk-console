@@ -541,6 +541,7 @@ export class ComposeDeployment implements DeploymentAdapter {
       `SYSTEM_UPDATE_SOCKET=${process.env.SYSTEM_UPDATE_SOCKET ?? this.installation.ipcDir + '/control.sock'}`,
       '--env',
       `SYSTEM_UPDATE_MAINTENANCE_FILE=${this.installation.maintenanceFile}`,
+      ...(process.env.GITHUB_TOKEN?.trim() ? ['--env', 'GITHUB_TOKEN'] : []),
       original.compose!.workerImage,
       '--system-update-mode=worker',
       `--job-id=${jobId}`,

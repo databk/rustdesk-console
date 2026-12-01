@@ -175,9 +175,26 @@ describe('native release preparation space and cleanup', () => {
     });
     await fixture.deployment.prepare(fixture.plan);
     expect(fixture.download).toHaveBeenCalledTimes(1);
+    expect(fixture.command).toHaveBeenCalledWith(
+      expect.stringContaining('1.1.0.staging.'),
+      ['self-test'],
+      expect.objectContaining({ timeout: 60_000 }),
+    );
     expect((await fs.readdir(join(releases, 'backend'))).sort()).toEqual([
       '1.0.0',
       '1.1.0',
+      'other.staging.retained',
+    ]);
+    await verifyRetained();
+  });
+  test('cleans up staging directory and aborts prepare if backend self-test fails', async () => {
+    const fixture = await prepareFixture(true);
+    fixture.command.mockRejectedValueOnce(new Error('self-test crashed'));
+    await expect(fixture.deployment.prepare(fixture.plan)).rejects.toThrow(
+      'self-test crashed',
+    );
+    expect((await fs.readdir(join(releases, 'backend'))).sort()).toEqual([
+      '1.0.0',
       'other.staging.retained',
     ]);
     await verifyRetained();

@@ -160,13 +160,14 @@ jobs:
             --platform linux/amd64,linux/arm64 \
             --build-arg APP_VERSION=$VERSION \
             --build-arg SOURCE_COMMIT=$SOURCE_COMMIT \
+            --metadata-file acr-metadata.json \
             --tag ${{ vars.ACR_DOMAIN }}/databk/rustdesk-console:latest \
             --tag ${{ vars.ACR_DOMAIN }}/databk/rustdesk-console:$VERSION \
             --tag ${{ vars.ACR_DOMAIN }}/databk/rustdesk-console:$MAJOR_MINOR \
             --tag ${{ vars.ACR_DOMAIN }}/databk/rustdesk-console:$MAJOR \
             --cache-from type=gha \
             .
-          node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync("docker-metadata.json"));const d=m["containerimage.descriptor"];if(!d||d.digest!==m["containerimage.digest"])throw Error("Missing OCI descriptor");fs.writeFileSync("docker-evidence.json",JSON.stringify({version:process.env.RELEASE_VERSION,sourceCommit:process.env.SOURCE_COMMIT,digest:d.digest,size:d.size,platforms:["linux/amd64","linux/arm64"]}));'
+          node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync("docker-metadata.json"));const a=JSON.parse(fs.readFileSync("acr-metadata.json"));const d=m["containerimage.descriptor"];const ad=a["containerimage.descriptor"];const ok=s=>typeof s==="string"&&/^sha256:[a-f0-9]{64}$/.test(s);if(!d||!ok(d.digest)||d.digest!==m["containerimage.digest"]||!ad||!ok(ad.digest)||ad.digest!==a["containerimage.digest"])throw Error("Missing or invalid OCI descriptor digest");fs.writeFileSync("docker-evidence.json",JSON.stringify({version:process.env.RELEASE_VERSION,sourceCommit:process.env.SOURCE_COMMIT,digest:d.digest,acrDigest:ad.digest,size:d.size,platforms:["linux/amd64","linux/arm64"]}));'
 
       - name: Retain immutable Docker build evidence
         uses: actions/upload-artifact@v7
@@ -309,7 +310,14 @@ jobs:
   finalize:
     name: Finalize executable update manifest
     needs: [changelog, docker, github-release, sea-build, sea-build-musl]
-    if: ${{ needs.changelog.outputs.skipped == 'false' }}
+    if: >-
+      ${{ always() && !cancelled() &&
+          needs.changelog.result == 'success' &&
+          needs.changelog.outputs.skipped == 'false' &&
+          needs.docker.result == 'success' &&
+          needs.github-release.result == 'success' &&
+          needs.sea-build-musl.result == 'success' &&
+          (needs.sea-build.result == 'success' || needs.sea-build.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

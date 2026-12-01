@@ -141,4 +141,12 @@ describe('managed Linux configuration fingerprints', () => {
     expect(installation).toEqual(before);
     expect(await fs.readFile(path, 'utf8')).toBe(contents);
   });
+
+  test('rejects maintenanceFile overlapping dataDir', () => {
+    const bad = structuredClone(installation);
+    bad.maintenanceFile = join(bad.dataDir, 'maintenance.json');
+    expect(() => validateInstallation(bad)).toThrow(
+      expect.objectContaining({ code: 'STATE_NOT_ISOLATED' }),
+    );
+  });
 });

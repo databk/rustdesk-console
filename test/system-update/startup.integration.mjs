@@ -46,7 +46,9 @@ test(
         active: true,
         allowStart: false,
       }),
+      { mode: 0o644 },
     );
+    await fs.chmod(fence, 0o644);
     const migration = invoke('migrate', env);
     t.after(async () => {
       if (migration.child.exitCode === null) migration.child.kill();
@@ -67,7 +69,9 @@ test(
         active: true,
         allowStart: true,
       }),
+      { mode: 0o644 },
     );
+    await fs.chmod(staged, 0o644);
     await fs.rename(staged, fence);
     const migrated = await migration.result;
     assert.equal(migrated.code, 0, migrated.output);

@@ -105,6 +105,18 @@ export async function privateDirectory(path: string): Promise<void> {
     );
   }
 }
+export function contextExcluded(
+  context: BackupContext,
+  extra?: Set<string>,
+): Set<string> {
+  const dataRoot = resolve(context.dataDir);
+  const result = new Set<string>(extra);
+  // Never touch co-deployed live RustDesk server (`hbbs` / `hbbr`) mounts or legacy updater dot-directories.
+  result.add(join(dataRoot, 'server'));
+  result.add(join(dataRoot, 'server-relay'));
+  result.add(join(dataRoot, '.system-update'));
+  return result;
+}
 export async function assertContext(context: BackupContext): Promise<void> {
   assert(
     /^[a-zA-Z0-9_-]{1,128}$/.test(context.jobId),
@@ -157,7 +169,9 @@ export async function scanFiles(
         gid: info.gid,
       };
       assert(
-        !entry.path.includes('\\') && !containsControl(entry.path),
+        !entry.path.includes('\\') &&
+          (process.platform !== 'win32' || !entry.path.includes(':')) &&
+          !containsControl(entry.path),
         'BACKUP_UNSAFE_FILE',
         'Business data contains an unsupported file name.',
       );
@@ -178,14 +192,39 @@ export async function checkSpace(
   context: BackupContext,
   databaseBytes: number,
   excluded?: Set<string>,
+  multiplier = 3,
+  snapshotBytes?: { files: number; database: number },
 ): Promise<void> {
-  const entries = await scanFiles(context.dataDir, excluded, false);
-  const bytes =
-    entries.reduce((sum, item) => sum + item.size, 0) + databaseBytes;
-  for (const directory of [context.backupDir, context.dataDir]) {
+  const entries = await scanFiles(
+    context.dataDir,
+    contextExcluded(context, excluded),
+    false,
+  );
+  const fileBytes = entries.reduce((sum, item) => sum + item.size, 0);
+  const backupRequired = snapshotBytes
+    ? fileBytes +
+      databaseBytes +
+      snapshotBytes.files +
+      snapshotBytes.database +
+      64 * 1024 * 1024
+    : (fileBytes + databaseBytes) * multiplier + 64 * 1024 * 1024;
+  const dataRequired = snapshotBytes
+    ? fileBytes +
+      snapshotBytes.files +
+      (context.database.kind === 'sqlite'
+        ? databaseBytes + snapshotBytes.database
+        : 0) +
+      64 * 1024 * 1024
+    : (fileBytes + (context.database.kind === 'sqlite' ? databaseBytes : 0)) *
+        multiplier +
+      64 * 1024 * 1024;
+  for (const [directory, required] of [
+    [context.backupDir, backupRequired],
+    [context.dataDir, dataRequired],
+  ] as const) {
     const space = await fs.statfs(directory);
     assert(
-      space.bavail * space.bsize >= bytes * 3 + 64 * 1024 * 1024,
+      space.bavail * space.bsize >= required,
       'BACKUP_INSUFFICIENT_SPACE',
       'There is insufficient disk space for backup and recoverable restoration.',
     );
@@ -299,7 +338,7 @@ function validEntry(value: unknown): value is FileEntry {
     entry.path.length > 0 &&
     !entry.path.startsWith('/') &&
     !entry.path.includes('\\') &&
-    !entry.path.includes(':') &&
+    (process.platform !== 'win32' || !entry.path.includes(':')) &&
     !containsControl(entry.path) &&
     entry.path
       .split('/')
@@ -390,9 +429,10 @@ export async function restoreFiles(
   excluded: Set<string> = new Set(),
 ): Promise<void> {
   requireStopped(context);
+  const allExcluded = contextExcluded(context, excluded);
   // 先完整验证，再保留失败现场；不覆盖/删除原恢复材料。
   await verifyFiles(join(snapshot.path, 'files'), manifest.files);
-  const current = await scanFiles(context.dataDir, excluded, false);
+  const current = await scanFiles(context.dataDir, allExcluded, false);
   const quarantine = await fs.mkdtemp(
     join(context.backupDir, 'displaced-files-'),
   );
@@ -451,7 +491,7 @@ export async function restoreFiles(
     if (entry.kind === 'directory') await syncDirectory(target);
   }
   await syncDirectory(context.dataDir);
-  const restored = await scanFiles(context.dataDir, excluded);
+  const restored = await scanFiles(context.dataDir, allExcluded);
   assert(
     JSON.stringify(restored) === JSON.stringify(manifest.files),
     'BACKUP_RESTORE_FILES_INVALID',

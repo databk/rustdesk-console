@@ -24,6 +24,8 @@ export interface ReleaseArtifact {
   url: string;
   sha256: string;
   size: number;
+  /** Optional multi-arch OCI index SHA-256 pushed to Alibaba Cloud ACR (`--provenance=false`). */
+  acrSha256?: string;
 }
 export interface ReleaseManifest {
   schemaVersion: 1;

@@ -181,12 +181,13 @@ export class UpdateWorker {
         await this.operation(record, 'restore_deployment', () =>
           deployment.restoreDeployment(record),
         );
-        if (record.operations.restore_data !== 'done')
+        if (record.operations.restore_data !== 'done') {
+          const context = this.planner.backupContext(record.view.jobId, true);
+          await backup.validate(context, record.snapshot);
           await this.operation(record, 'restore_data', async () => {
-            const context = this.planner.backupContext(record.view.jobId, true);
-            await backup.validate(context, record.snapshot!);
             await backup.restore(context, record.snapshot!);
           });
+        }
       }
       if (record.operations.fence) {
         await writeMaintenance(
