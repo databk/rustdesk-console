@@ -14,6 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { injectSeaElf } from './inject-sea-elf.mjs';
+import { injectSeaPostject } from './inject-sea-postject.mjs';
 import { prepareSeaArchive } from './prepare-sea-archive.mjs';
 import { verifySeaRuntime } from './verify-sea-runtime.mjs';
 
@@ -164,9 +165,7 @@ if (!runtimeBundle) {
       ),
     );
   } else {
-    run(
-      `npx postject "${exeName}" NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2`,
-    );
+    injectSeaPostject(exeName, 'sea-prep.blob', { cwd: rootDir });
   }
 }
 
