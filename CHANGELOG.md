@@ -1,3 +1,20 @@
+# [1.13.0](https://github.com/databk/rustdesk-console/compare/1.12.1...1.13.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ci:** harden Docker sqlite3 installation and raise migration test timeout ([#567](https://github.com/databk/rustdesk-console/issues/567)) ([b5d63a6](https://github.com/databk/rustdesk-console/commit/b5d63a6fe467de4f9d7aa13d4406d71198468c40))
+* **sea:** pass --macho-segment-name NODE_SEA to postject on macOS ([#571](https://github.com/databk/rustdesk-console/issues/571)) ([352b747](https://github.com/databk/rustdesk-console/commit/352b7472bfa9533b7bddf1bb340fce3f8e87602a))
+* **updater:** native SQLite backups, MySQL/recovery hardening, and release manifest fixes ([#565](https://github.com/databk/rustdesk-console/issues/565)) ([0f50086](https://github.com/databk/rustdesk-console/commit/0f50086287ac18e1aaaf5a69e4be39aa295c522d))
+
+
+### Features
+
+* **updater:** add Docker Engine HTTP client, registry verifier, and container config preservation ([#568](https://github.com/databk/rustdesk-console/issues/568)) ([8764946](https://github.com/databk/rustdesk-console/commit/87649469e95cc87a2ce8c4b068858511244b4302))
+* **updater:** default socketless 2-container layout with opt-in Docker Engine updater profile ([#569](https://github.com/databk/rustdesk-console/issues/569)) ([c815ee1](https://github.com/databk/rustdesk-console/commit/c815ee1da59d24b0a73e4f25c95ae1f87e55a53b))
+
+
+
 ## [1.12.1](https://github.com/databk/rustdesk-console/compare/1.12.0...1.12.1) (2026-11-30)
 
 
@@ -95,19 +112,6 @@
 * **auth:** deduplicate authorization queries per request ([#445](https://github.com/databk/rustdesk-console/issues/445)) ([78fe9fd](https://github.com/databk/rustdesk-console/commit/78fe9fddd4a3d9602f24eb91f7098da3a3fe1b3a))
 * **heartbeat:** buffer writes in memory and flush periodically ([#398](https://github.com/databk/rustdesk-console/issues/398)) ([1c823fc](https://github.com/databk/rustdesk-console/commit/1c823fce5e688fe02c59aece0001ddd1fc10eebd))
 * **heartbeat:** cache strategy resolution, eliminate redundant peer query, and harden shutdown flush ([#418](https://github.com/databk/rustdesk-console/issues/418)) ([1358287](https://github.com/databk/rustdesk-console/commit/1358287d95ff874be0f03bb9f43bda6c87196848))
-
-
-
-## [1.9.1](https://github.com/databk/rustdesk-console/compare/1.9.0...1.9.1) (2026-10-02)
-
-
-### Bug Fixes
-
-* **address-book:** add missing note filter to shared address book list API ([#385](https://github.com/databk/rustdesk-console/issues/385)) ([4b1f74d](https://github.com/databk/rustdesk-console/commit/4b1f74d4674c76a6e6cbbecbec1651ce314dd294))
-* **auth:** expose 2FA status in currentUser and login payloads ([#377](https://github.com/databk/rustdesk-console/issues/377)) ([d13b918](https://github.com/databk/rustdesk-console/commit/d13b9182293ec7a5bd58f9317dd450e9a07aaf79))
-* **auth:** prevent locking out system owner ([#382](https://github.com/databk/rustdesk-console/issues/382)) ([d07e8bc](https://github.com/databk/rustdesk-console/commit/d07e8bcc7640c098dbd168ee73d6b228f8c7744c))
-* **update-check:** refresh cached results after frontend upgrades ([#383](https://github.com/databk/rustdesk-console/issues/383)) ([7eeea9c](https://github.com/databk/rustdesk-console/commit/7eeea9c19252e4cb28b9f06ecc69c8fbc23ab9b4))
-* **update-check:** use singular 'result' to match cachedResult field ([#384](https://github.com/databk/rustdesk-console/issues/384)) ([f2caf89](https://github.com/databk/rustdesk-console/commit/f2caf892b3e1ddac207043a736e9c381578735fe))
 
 
 
