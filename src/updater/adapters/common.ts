@@ -32,11 +32,18 @@ export const readHealth: HealthReader = async (url) => {
   );
   return JSON.parse(text) as Health;
 };
+export interface VerifyHealthOptions {
+  checkLiveness?: (attempt: number) => Promise<void>;
+  retryDelayMs?: number;
+}
+
 export async function verifyHealth(
   installation: Installation,
   targets: Record<'backend' | 'web', InstalledComponent>,
   reader: HealthReader,
+  options?: VerifyHealthOptions,
 ): Promise<void> {
+  const retryDelayMs = options?.retryDelayMs ?? 2000;
   let failure: unknown;
   for (let attempt = 0; attempt < 30; attempt++) {
     try {
@@ -108,8 +115,11 @@ export async function verifyHealth(
       return;
     } catch (error: unknown) {
       failure = error;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
+    if (options?.checkLiveness) {
+      await options.checkLiveness(attempt);
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
   }
   throw failure instanceof UpdateError
     ? failure
@@ -211,7 +221,5 @@ export async function commitInstallation(
 ): Promise<void> {
   const next = structuredClone(installation);
   next.current = plan.targets;
-  if (next.compose)
-    next.compose.workerImage = plan.targets.backend.artifact.url;
   await atomicWrite(installationPath(), next);
 }

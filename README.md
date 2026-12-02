@@ -88,26 +88,106 @@ Connection · File transfer · Security alarm · Console operation logging
 
 ### Docker (Recommended)
 
-Download [`docker-compose.yml`](docker-compose.yml), [`docker-compose.override.yml`](docker-compose.override.yml) and [`.env.example`](.env.example) into a dedicated directory on the Linux Docker host. Create a protected configuration file:
+Download [`docker-compose.yml`](docker-compose.yml) and [`.env.example`](.env.example) into a directory on the Linux Docker host, then create a protected `.env` file:
 
 ```bash
 cp .env.example .env
 chmod 600 .env
 ```
 
-In `.env`, set a unique `JWT_SECRET`, your initial `ADMIN_PASSWORD`, and `CONSOLE_INSTALL_DIR` to this directory's actual absolute host path. Then start the standard deployment:
+Uncomment and set the two required values in `.env`:
+
+```dotenv
+# Generate a random secret, e.g. `openssl rand -hex 32`
+JWT_SECRET=replace-with-a-long-random-secret
+# Initial administrator password (username: databk, used on first init only)
+ADMIN_PASSWORD=replace-with-a-strong-password
+```
+
+Start the deployment:
 
 ```bash
 docker compose up -d
 ```
 
-The frontend is accessible at `http://localhost:21114`. The updater is included and starts by default. Administrators initiate coordinated backend/frontend updates from **Update system**; only compatible official stable releases with complete manifests are eligible. Startup does not initiate an upgrade. To also run the RustDesk server (hbbs/hbbr) beside the Console, set `COMPOSE_PROFILES=server` in `.env`; see [Server management](docs/server-management.md).
+By default this starts two containers (`rustdesk-console` backend and `rustdesk-console-web` web UI). Open `http://localhost:21114` to sign in. Update manually with `docker compose pull && docker compose up -d` (version checks and release notes stay active in the UI, and startup never auto-upgrades). Expand the sections below for optional services or custom registries; run `docker compose up -d` again after editing `.env`.
 
-See [Managed system updates](docs/system-update.md) for SQLite/MySQL prerequisites, data protection, supported installations and recovery. The backend runs as UID/GID 1000. The override file is reserved for the updater's pinned image digests.
+<details>
+<summary>Optional: WebUI one-click updates (<code>updater</code> profile)</summary>
 
-Log verbosity is controlled with `LOG_LEVEL` (default `log`); see [Logging](docs/logging.md).
+Add the following to `.env` and run `docker compose up -d` to start the dedicated `updater` container for coordinated WebUI updates (manifest & digest verification, automatic backup, migration, and rollback on failure):
 
-Images are published to Docker Hub (`databk/rustdesk-console`), GitHub Container Registry (`ghcr.io/databk/rustdesk-console`), and Alibaba Cloud ACR (`crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.com/databk/rustdesk-console`) for `linux/amd64` and `linux/arm64`. To use an alternative registry, replace `databk/rustdesk-console` with the desired mirror address.
+```dotenv
+COMPOSE_PROFILES=updater
+```
+
+> **About `/var/run/docker.sock`**: Enabling `updater` mounts `/var/run/docker.sock` into the `updater` container (and its short-lived update job container) so it can pull images and recreate managed containers via the Docker Engine API. The internet-facing API container (`rustdesk-console`) never mounts it. Because Docker socket access grants host container management privileges even without `privileged: true`, protect your deployment directory, `.env`, and administrator credentials — or keep `updater` disabled and update manually if your environment restricts Docker socket mounts.
+
+Optional settings:
+
+- `SYSTEM_UPDATE_BACKUP_RETENTION=3` — completed update backups kept in `updater-state` (default `3`; set `0` or `unlimited` to disable pruning).
+- `SYSTEM_UPDATE_MYSQL_EXCLUSIVE_SCHEMA=true` — required for MySQL/MariaDB to confirm the schema is dedicated exclusively to RustDesk Console.
+
+See [Managed system updates](docs/system-update.md) for prerequisites and recovery.
+
+</details>
+
+<details>
+<summary>Optional: Bundled RustDesk server (<code>server</code> profile — <code>databk/rustdesk-server</code>)</summary>
+
+The `server` profile deploys this project's [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) image (`hbbs` and `hbbr`), fully compatible with standard RustDesk clients.
+
+**Why use `databk/rustdesk-server` instead of vanilla open-source `hbbs`/`hbbr`?**
+
+- **Built-in management API (`/v1`)**: vanilla open-source `hbbs`/`hbbr` have no control API; `databk/rustdesk-server` enables Console's **Server Management** UI to inspect node/relay status, view and disconnect active relay sessions, stream logs, edit and apply runtime configuration, and centrally sync device-ID/IP ban lists.
+- **Zero-agent relay orchestration**: `hbbr` registers to `hbbs` over an outbound WebSocket, so Console manages all nodes through one URL and token with no per-node agents and no Docker socket mount.
+- **Integrated device lifecycle & diagnostics**: deleting a device in Console releases its ID at `hbbs`, and `hbbs` registrations enrich missing device IPs and online diagnostics.
+- **Seamless Web Client & update isolation**: works directly with Console's authenticated Web Client gateway inside the Compose network, while keeping `./data/server` and `./data/server-relay` untouched during Console updates.
+
+Add the following to `.env` (or use `COMPOSE_PROFILES=server,updater` to enable both):
+
+```dotenv
+COMPOSE_PROFILES=server
+RUSTDESK_RELAY_ADDRESS=relay.example.com:21117
+SERVER_MANAGEMENT_TOKEN=replace-with-at-least-32-random-chars
+```
+
+Run `docker compose up -d`, then configure `http://hbbs:21120` and the same token in **Settings → Server Management**. See [Server management](docs/server-management.md) for ports and details.
+
+</details>
+
+<details>
+<summary>Optional: Official image registry (GHCR / Alibaba Cloud ACR) & proxy</summary>
+
+Set `CONSOLE_IMAGE_REGISTRY` (registry hostname without a trailing slash; default `docker.io`) in `.env` to switch `rustdesk-console`, `rustdesk-console-web`, and `updater` together (`linux/amd64` and `linux/arm64`):
+
+```dotenv
+# Docker Hub (default): docker.io
+# GitHub Container Registry: ghcr.io
+# Alibaba Cloud ACR: crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.com
+CONSOLE_IMAGE_REGISTRY=ghcr.io
+```
+
+When `updater` is enabled behind a restricted network:
+
+```dotenv
+# Used by `updater` to fetch GitHub release manifests (~2 KB); image pulls still use the host Docker daemon and registry above
+HTTPS_PROXY=http://192.168.1.2:7890
+NO_PROXY=localhost,127.0.0.1
+# Optional: raises GitHub Releases API quota from 60/hr to 5,000/hr (sent only to api.github.com)
+# GITHUB_TOKEN=
+```
+
+</details>
+
+<details>
+<summary>Upgrading from a legacy 1.12.x Compose template</summary>
+
+If you switch from an older 3-container Compose template that created `docker-compose.override.yml`, remove the leftover override file following [the migration steps](docs/system-update.md#existing-3-container-compose-installations-112x); otherwise Compose keeps loading the old pinned image digests and upgrades will not take effect.
+
+</details>
+
+See [Managed system updates](docs/system-update.md), [Server management](docs/server-management.md), and [Logging](docs/logging.md) for full operational details. The backend API runs as UID/GID 1000.
 
 <details>
 <summary>📋 Docker CLI (without Compose)</summary>

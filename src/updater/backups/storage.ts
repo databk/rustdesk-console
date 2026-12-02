@@ -114,6 +114,7 @@ export function contextExcluded(
   // Never touch co-deployed live RustDesk server (`hbbs` / `hbbr`) mounts or legacy updater dot-directories.
   result.add(join(dataRoot, 'server'));
   result.add(join(dataRoot, 'server-relay'));
+  result.add(join(dataRoot, 'management'));
   result.add(join(dataRoot, '.system-update'));
   return result;
 }
@@ -478,12 +479,22 @@ export async function restoreFiles(
     await syncDirectory(quarantine);
     await fs.rm(source, { recursive: true });
   }
-  for (const entry of manifest.files) {
+  const excludedPrefixes = [...allExcluded].map((entry) => resolve(entry));
+  const isExcludedTarget = (relPath: string): boolean => {
+    const abs = resolve(context.dataDir, relPath);
+    return excludedPrefixes.some(
+      (excludedPath) => abs === excludedPath || contained(excludedPath, abs),
+    );
+  };
+  const restorableFiles = manifest.files.filter(
+    (entry) => !isExcludedTarget(entry.path),
+  );
+  for (const entry of restorableFiles) {
     const target = join(context.dataDir, entry.path);
     if (entry.kind === 'directory') await fs.mkdir(target, { mode: 0o700 });
     else await durableCopy(join(snapshot.path, 'files', entry.path), target);
   }
-  for (const entry of [...manifest.files].reverse()) {
+  for (const entry of [...restorableFiles].reverse()) {
     const target = join(context.dataDir, entry.path);
     if (process.platform !== 'win32')
       await fs.chown(target, entry.uid, entry.gid);
@@ -493,7 +504,7 @@ export async function restoreFiles(
   await syncDirectory(context.dataDir);
   const restored = await scanFiles(context.dataDir, allExcluded);
   assert(
-    JSON.stringify(restored) === JSON.stringify(manifest.files),
+    JSON.stringify(restored) === JSON.stringify(restorableFiles),
     'BACKUP_RESTORE_FILES_INVALID',
     'Restored business files failed verification.',
   );

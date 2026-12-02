@@ -1,20 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, Server } from 'node:http';
 import { promises as fs } from 'node:fs';
-import { dirname } from 'node:path';
-import { CreateJobRequest, CreateJobResponse, JobRecord } from './contracts';
+import { basename, dirname, resolve } from 'node:path';
+import {
+  CreateJobRequest,
+  CreateJobResponse,
+  DeploymentAdapter,
+  JobRecord,
+} from './contracts';
 import { Planner } from './planner';
 import { assert, safeError } from './errors';
+import { validateInstallation } from './installation';
 import { digest, missing } from './io';
 import { terminal, UUID } from './store';
 import { readBuildInfo } from './build-info';
 export class UpdateControl {
   private pending: Promise<unknown> = Promise.resolve();
+  private currentPlanner: Planner;
   constructor(
     readonly planner: Planner,
     private readonly reload: () => Promise<Planner> = () =>
       Promise.resolve(planner),
-  ) {}
+    private readonly createDeploymentForJob?: (
+      record: JobRecord,
+    ) => DeploymentAdapter,
+  ) {
+    this.currentPlanner = planner;
+  }
+  private async refreshPlanner(): Promise<Planner> {
+    this.currentPlanner = await this.reload();
+    return this.currentPlanner;
+  }
   private serialized<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.pending.then(operation, operation);
     this.pending = result.catch(() => undefined);
@@ -25,7 +41,7 @@ export class UpdateControl {
     actorId: string,
   ): Promise<CreateJobResponse> {
     return this.serialized(async () => {
-      const planner = await this.reload();
+      const planner = await this.refreshPlanner();
       assert(
         body &&
           Object.keys(body).sort().join(',') ===
@@ -59,6 +75,11 @@ export class UpdateControl {
         jobs.every(terminal),
         'JOB_ACTIVE',
         'Another update or recovery is already active.',
+      );
+      assert(
+        jobs.every((job) => job.view.planId !== body.planId),
+        'PLAN_ALREADY_USED',
+        'This update plan has already been executed. Preview the update again.',
       );
       const plan = await planner.store.plan(body.planId);
       await planner.revalidate(plan);
@@ -106,16 +127,30 @@ export class UpdateControl {
   }
   async reconcile(): Promise<void> {
     await this.serialized(async () => {
-      const planner = await this.reload();
-      const record = await planner.store.current();
+      const record = await this.currentPlanner.store.current();
       if (
         !record ||
         terminal(record) ||
         record.view.status === 'recovery_required'
       )
         return;
-      if (!(await planner.deployment.workerAlive(record.view.jobId)))
-        await planner.deployment.startWorker(record.view.jobId);
+      let deployment: DeploymentAdapter;
+      if (this.createDeploymentForJob) {
+        validateInstallation(record.originalInstallation);
+        deployment = this.createDeploymentForJob(record);
+      } else {
+        const planner = await this.refreshPlanner();
+        const refreshed = await planner.store.current();
+        if (
+          !refreshed ||
+          terminal(refreshed) ||
+          refreshed.view.status === 'recovery_required'
+        )
+          return;
+        deployment = planner.deployment;
+      }
+      if (!(await deployment.workerAlive(record.view.jobId)))
+        await deployment.startWorker(record.view.jobId);
     });
   }
   async dispatch(value: unknown): Promise<unknown> {
@@ -137,33 +172,37 @@ export class UpdateControl {
       'INVALID_REQUEST',
       'The updater request is invalid.',
     );
-    const planner = await this.reload();
     switch (request.operation) {
       case 'health':
         return {
           protocolVersion: 1,
-          installationId: planner.installation.installationId,
-          activeJobId: (await planner.store.current())?.view.jobId ?? null,
+          installationId: this.currentPlanner.installation.installationId,
+          activeJobId:
+            (await this.currentPlanner.store.current())?.view.jobId ?? null,
           ...readBuildInfo(),
         };
-      case 'capabilities':
+      case 'capabilities': {
+        const planner = await this.refreshPlanner();
         return planner.capabilities();
-      case 'plans':
+      }
+      case 'plans': {
         assert(
           Object.keys(request.body).length === 0,
           'INVALID_REQUEST',
           'Plans do not accept targets.',
         );
+        const planner = await this.refreshPlanner();
         return planner.create();
+      }
       case 'jobs':
         return this.accept(
           request.body as unknown as CreateJobRequest,
           request.actorId ?? '',
         );
       case 'current': {
-        const job = await planner.store.current();
+        const job = await this.currentPlanner.store.current();
         return {
-          installationId: planner.installation.installationId,
+          installationId: this.currentPlanner.installation.installationId,
           job: job?.view ?? null,
         };
       }
@@ -173,7 +212,7 @@ export class UpdateControl {
           'INVALID_REQUEST',
           'The task identifier is required.',
         );
-        return (await planner.store.job(request.body.id)).view;
+        return (await this.currentPlanner.store.job(request.body.id)).view;
       default:
         assert(
           false,
@@ -182,16 +221,54 @@ export class UpdateControl {
         );
     }
   }
-  async listen(socketPath: string): Promise<Server> {
-    const gid = Number(process.env.SYSTEM_UPDATE_SOCKET_GID);
+  private async prepareSocketParentDir(
+    socketPath: string,
+    gid: number,
+  ): Promise<void> {
     assert(
       Number.isSafeInteger(gid) && gid > 0,
       'IPC_GROUP_MISSING',
       'The managed application group must be configured for the private updater socket.',
     );
-    await fs.mkdir(dirname(socketPath), { recursive: true, mode: 0o750 });
-    await fs.chown(dirname(socketPath), 0, gid);
-    await fs.chmod(dirname(socketPath), 0o750);
+    const parent = dirname(socketPath);
+    const resolvedParent = resolve(parent);
+    const isDedicatedDir =
+      resolvedParent === '/run/rustdesk-console-updater' ||
+      basename(resolvedParent) === 'updater-ipc';
+    let existed = false;
+    try {
+      const stat = await fs.lstat(parent);
+      existed = true;
+      assert(
+        stat.isDirectory() && !stat.isSymbolicLink(),
+        'IPC_PARENT_UNSAFE',
+        'The updater socket parent directory must be a non-symlink directory.',
+      );
+      if (!isDedicatedDir) {
+        const mode = stat.mode & 0o7777;
+        const traversable =
+          (mode & 0o001) !== 0 || (stat.gid === gid && (mode & 0o010) !== 0);
+        assert(
+          stat.uid === 0 &&
+            traversable &&
+            ((mode & 0o022) === 0 || (mode & 0o1000) !== 0),
+          'IPC_PARENT_UNSAFE',
+          'The custom updater socket parent directory must be a root-owned, traversable protected or sticky directory.',
+        );
+      }
+    } catch (error: unknown) {
+      if (!missing(error)) throw error;
+    }
+    if (!existed || isDedicatedDir) {
+      await fs.mkdir(parent, { recursive: true, mode: 0o750 });
+      await fs.chown(parent, 0, gid);
+      await fs.chmod(parent, 0o750);
+    }
+  }
+
+  async listen(socketPath: string): Promise<Server> {
+    const gid = Number(process.env.SYSTEM_UPDATE_SOCKET_GID);
+    await this.prepareSocketParentDir(socketPath, gid);
     try {
       await fs.unlink(socketPath);
     } catch (error: unknown) {
@@ -230,12 +307,17 @@ export class UpdateControl {
       })();
     });
     server.requestTimeout = 180_000;
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(socketPath, resolve);
+    await new Promise<void>((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(socketPath, resolveListen);
     });
-    await fs.chown(socketPath, 0, gid);
-    await fs.chmod(socketPath, 0o660);
+    try {
+      await fs.chown(socketPath, 0, gid);
+      await fs.chmod(socketPath, 0o660);
+    } catch (error: unknown) {
+      await new Promise<void>((closeDone) => server.close(() => closeDone()));
+      throw error;
+    }
     return server;
   }
 }

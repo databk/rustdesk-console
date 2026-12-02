@@ -1,43 +1,49 @@
 #!/bin/sh
 set -eu
 
-case "${1:-}" in
-  --system-update-mode=*) set -- node /app/dist/main.js "$@" ;;
-esac
-if [ "${SYSTEM_UPDATE_ROLE:-}" = updater ]; then
-  umask 077
-  state=$(dirname -- "$SYSTEM_UPDATE_INSTALLATION")
-  ipc=$(dirname -- "$SYSTEM_UPDATE_SOCKET")
-  maintenance=$(dirname -- "$SYSTEM_UPDATE_MAINTENANCE_FILE")
-  mkdir -p "$state" "$ipc" "$maintenance"
-  chmod 700 "$state"
-  chown "0:${SYSTEM_UPDATE_SOCKET_GID:-1000}" "$ipc"
-  chmod 750 "$ipc"
-  chmod 755 "$maintenance"
-  exec "$@"
-fi
 case " $* " in
-  *" --system-update-mode=updater "*|*" --system-update-mode=worker "*|*" --system-update-mode=recover "*)
+  *" compose-bootstrap.mjs "*|*"/compose-bootstrap.mjs"*)
     umask 077
-    # Workers inherit only verified mount paths from their installation record.
+    exec "$@"
+    ;;
+esac
+
+case " $* " in
+  *" --system-update-mode=updater "*|*" --system-update-mode=docker-daemon "*|*" --system-update-mode=worker "*|*" --system-update-mode=recover "*)
+    case "${1:-}" in
+      --*) set -- node /app/dist/main.js "$@" ;;
+    esac
+    umask 077
+    unset HTTP_PROXY http_proxy ALL_PROXY all_proxy
+    if [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
+      export NODE_USE_ENV_PROXY=1
+    fi
     exec "$@"
     ;;
 esac
 
 if [ "$(id -u)" = 0 ]; then
-  mkdir -p "${DATA_DIR:-/data}"
-  find "${DATA_DIR:-/data}" -xdev \( \! -user 1000 -o \! -group 1000 \) \
-    -exec chown -h 1000:1000 {} +
-  runtime_gid=1000
-  if [ "${SERVER_MANAGEMENT_LOCAL:-0}" = 1 ]; then
-    socket=${DOCKER_SOCKET:-/var/run/docker.sock}
-    if [ ! -S "$socket" ]; then
-      echo "Local server management requires a mounted Docker socket" >&2
-      exit 1
-    fi
-    # su-exec clears supplementary groups; retain only the explicitly mounted socket group.
-    runtime_gid=$(stat -c '%g' "$socket")
+  data_dir="${DATA_DIR:-/data}"
+  while [ "$data_dir" != "/" ] && [ "${data_dir%/}" != "$data_dir" ]; do
+    data_dir="${data_dir%/}"
+  done
+  is_root_data_dir=0
+  if [ "$data_dir" = "/" ]; then
+    is_root_data_dir=1
+  elif [ -d "$data_dir" ] && [ "$(cd "$data_dir" 2>/dev/null && pwd -P)" = "/" ]; then
+    is_root_data_dir=1
   fi
-  exec su-exec "1000:$runtime_gid" "$@"
+  if [ "$is_root_data_dir" != 1 ]; then
+    mkdir -p "$data_dir"
+    chown -h 1000:1000 "$data_dir"
+    escaped_data_dir=$(printf '%s' "$data_dir" | sed 's/[][\\*?]/\\&/g')
+    find "$data_dir" -xdev \
+      \( -path "$escaped_data_dir/server" -o -path "$escaped_data_dir/server-relay" -o -path "$escaped_data_dir/management" -o -path "$escaped_data_dir/.system-update" \) -prune -o \
+      \( \! -user 1000 -o \! -group 1000 \) -exec chown -h 1000:1000 {} +
+  fi
+  # Always drop API privileges to 1000:1000 with supplementary groups cleared.
+  # The API container never accesses /var/run/docker.sock or updater state.
+  unset GITHUB_TOKEN
+  exec su-exec "1000:1000" "$@"
 fi
 exec "$@"

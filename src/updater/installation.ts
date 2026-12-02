@@ -6,7 +6,9 @@ import { readJson } from './io';
 import { UUID } from './store';
 import { STABLE_VERSION, assertArtifact } from './manifest';
 
-function pathsOverlap(first: string, second: string): boolean {
+export function pathsOverlap(first: string, second: string): boolean {
+  const left = resolve(first);
+  const right = resolve(second);
   const check = (root: string, candidate: string) => {
     const rel = relative(root, candidate);
     return (
@@ -14,7 +16,7 @@ function pathsOverlap(first: string, second: string): boolean {
       (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))
     );
   };
-  return check(first, second) || check(second, first);
+  return check(left, right) || check(right, left);
 }
 
 export async function assertProtectedStateDir(stateDir: string): Promise<void> {
@@ -34,9 +36,90 @@ export async function assertProtectedStateDir(stateDir: string): Promise<void> {
     );
   }
 }
+
 export const installationPath = () =>
   process.env.SYSTEM_UPDATE_INSTALLATION ??
   '/etc/rustdesk-console/installation.json';
+function validateLinuxLayout(installation: Installation): void {
+  const linux = installation.linux;
+  const requiredConfigs = [
+    '/etc/rustdesk-console/backend.env',
+    '/etc/rustdesk-console/web.env',
+    '/etc/rustdesk-console/updater.env',
+  ];
+  if (installation.database.kind === 'mysql') {
+    requiredConfigs.push(installation.database.passwordFile);
+    for (const path of [
+      installation.database.tls?.ca,
+      installation.database.tls?.cert,
+      installation.database.tls?.key,
+    ])
+      if (path) requiredConfigs.push(path);
+  }
+  assert(
+    linux?.configFiles &&
+      requiredConfigs.every((path) =>
+        Object.prototype.hasOwnProperty.call(linux.configFiles, path),
+      ) &&
+      Object.entries(linux.configFiles).every(
+        ([path, hash]) =>
+          path.startsWith('/etc/rustdesk-console/') &&
+          !path.includes('\0') &&
+          posix.normalize(path) === path &&
+          /^[a-f0-9]{64}$/.test(hash),
+      ),
+    'LINUX_CONFIGURATION_UNKNOWN',
+    'Managed environment file fingerprints are required before automatic updating.',
+  );
+  assert(
+    linux &&
+      linux.releasesDir === '/opt/rustdesk-console/releases' &&
+      linux.backendLink === '/opt/rustdesk-console/current-backend' &&
+      linux.webLink === '/opt/rustdesk-console/current-web' &&
+      linux.updaterLink === '/opt/rustdesk-console/current-updater',
+    'LINUX_LAYOUT_UNSUPPORTED',
+    'The installation does not use the official Linux layout.',
+  );
+  assert(
+    linux.units.backend === 'rustdesk-console-backend.service' &&
+      linux.units.web === 'rustdesk-console-web.service' &&
+      linux.units.updater === 'rustdesk-console-updater.service' &&
+      linux.units.job === 'rustdesk-console-update-job@.service',
+    'LINUX_UNITS_UNSUPPORTED',
+    'Only the installed official service units can be managed.',
+  );
+  for (const path of Object.values(linux.executableRelativePath))
+    assert(
+      path && !isAbsolute(path) && !path.split(/[\\/]/).includes('..'),
+      'LINUX_LAYOUT_UNSUPPORTED',
+      'The release executable path is invalid.',
+    );
+}
+
+function validateDockerLayout(docker: Installation['docker']): void {
+  const validName = (value: unknown): value is string =>
+    typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(value);
+  assert(
+    docker &&
+      typeof docker.socketPath === 'string' &&
+      docker.socketPath.length > 0 &&
+      !docker.socketPath.includes('\0') &&
+      validName(docker.backendName) &&
+      validName(docker.webName) &&
+      (docker.updaterName === undefined || validName(docker.updaterName)) &&
+      (docker.overrideFile === undefined ||
+        (typeof docker.overrideFile === 'string' &&
+          isAbsolute(docker.overrideFile) &&
+          !docker.overrideFile.includes('\0'))) &&
+      (docker.composeServices === undefined ||
+        (validName(docker.composeServices.backend) &&
+          validName(docker.composeServices.web) &&
+          validName(docker.composeServices.updater))),
+    'DOCKER_LAYOUT_UNSUPPORTED',
+    'The Docker installation record is incomplete.',
+  );
+}
+
 export function validateInstallation(installation: Installation): void {
   assert(
     installation?.schemaVersion === 1 && UUID.test(installation.installationId),
@@ -114,94 +197,9 @@ export function validateInstallation(installation: Installation): void {
     );
   }
   if (installation.deployment === 'managed-linux') {
-    const linux = installation.linux;
-    const requiredConfigs = [
-      '/etc/rustdesk-console/backend.env',
-      '/etc/rustdesk-console/web.env',
-      '/etc/rustdesk-console/updater.env',
-    ];
-    if (installation.database.kind === 'mysql') {
-      requiredConfigs.push(installation.database.passwordFile);
-      for (const path of [
-        installation.database.tls?.ca,
-        installation.database.tls?.cert,
-        installation.database.tls?.key,
-      ])
-        if (path) requiredConfigs.push(path);
-    }
-    assert(
-      linux?.configFiles &&
-        requiredConfigs.every((path) =>
-          Object.prototype.hasOwnProperty.call(linux.configFiles, path),
-        ) &&
-        Object.entries(linux.configFiles).every(
-          ([path, hash]) =>
-            path.startsWith('/etc/rustdesk-console/') &&
-            !path.includes('\0') &&
-            posix.normalize(path) === path &&
-            /^[a-f0-9]{64}$/.test(hash),
-        ),
-      'LINUX_CONFIGURATION_UNKNOWN',
-      'Managed environment file fingerprints are required before automatic updating.',
-    );
-    assert(
-      linux &&
-        linux.releasesDir === '/opt/rustdesk-console/releases' &&
-        linux.backendLink === '/opt/rustdesk-console/current-backend' &&
-        linux.webLink === '/opt/rustdesk-console/current-web' &&
-        linux.updaterLink === '/opt/rustdesk-console/current-updater',
-      'LINUX_LAYOUT_UNSUPPORTED',
-      'The installation does not use the official Linux layout.',
-    );
-    assert(
-      linux.units.backend === 'rustdesk-console-backend.service' &&
-        linux.units.web === 'rustdesk-console-web.service' &&
-        linux.units.updater === 'rustdesk-console-updater.service' &&
-        linux.units.job === 'rustdesk-console-update-job@.service',
-      'LINUX_UNITS_UNSUPPORTED',
-      'Only the installed official service units can be managed.',
-    );
-    for (const path of Object.values(linux.executableRelativePath))
-      assert(
-        path && !isAbsolute(path) && !path.split(/[\\/]/).includes('..'),
-        'LINUX_LAYOUT_UNSUPPORTED',
-        'The release executable path is invalid.',
-      );
+    validateLinuxLayout(installation);
   } else {
-    const compose = installation.compose;
-    assert(
-      compose &&
-        /^[a-z0-9][a-z0-9_-]*$/.test(compose.projectName) &&
-        isAbsolute(compose.projectDirectory) &&
-        compose.files.length > 0 &&
-        compose.files.includes(compose.overrideFile),
-      'COMPOSE_LAYOUT_UNSUPPORTED',
-      'The official Compose installation record is incomplete.',
-    );
-    for (const path of [...compose.files, ...Object.keys(compose.configFiles)])
-      assert(
-        isAbsolute(path) && !path.includes('\0'),
-        'COMPOSE_LAYOUT_UNSUPPORTED',
-        'Compose paths must be absolute host paths.',
-      );
-    for (const service of Object.values(compose.services))
-      assert(
-        /^[a-z0-9][a-z0-9_-]*$/.test(service),
-        'COMPOSE_LAYOUT_UNSUPPORTED',
-        'The recorded Compose service is invalid.',
-      );
-    assert(
-      compose.workerMounts.length > 0 &&
-        compose.workerMounts.every(
-          (mount) =>
-            isAbsolute(mount.source) &&
-            mount.source === mount.target &&
-            mount.source !== '/' &&
-            !mount.source.includes(','),
-        ),
-      'COMPOSE_PATH_UNRESOLVED',
-      'Worker mounts must use verified identical host paths.',
-    );
+    validateDockerLayout(installation.docker);
   }
 }
 export async function loadInstallation(

@@ -2,62 +2,236 @@
 
 Administrators use **Update system** to update the backend and web to one
 compatible official stable release pair. Components already at their target
-version remain unchanged. The updater starts with the deployment and resumes
-interrupted jobs; it never initiates an upgrade without an administrator request.
+version remain unchanged. The updater resumes interrupted jobs and never
+initiates an upgrade without an administrator request.
 
-## Standard Docker installation
+## Docker installations
 
-Place `docker-compose.yml`, `docker-compose.override.yml` and a protected `.env`
-in a dedicated directory on the Linux Docker host. Set unique `JWT_SECRET` and
-`ADMIN_PASSWORD` values, and set `CONSOLE_INSTALL_DIR` to the actual absolute host
-path. Run `docker compose up -d` in that directory. Backend, web and updater start
-together. The override must initially contain only `services: {}` and is reserved
-for the updater image digests.
+Place `docker-compose.yml` and a protected `.env` in a directory on the Linux
+Docker host, set unique `JWT_SECRET` and `ADMIN_PASSWORD` values, and run
+`docker compose up -d`.
 
-Registration verifies the running Compose services, mounts, effective service
-configuration, official manifests and immutable image digests. The live
-container is compared with the current Compose definition directly instead of
-the version-specific `com.docker.compose.config-hash` label, so a project started
-by an older Compose (for example Synology Container Manager) can register when
-its containers still match the files. It records and pins the current release
-without selecting a newer version. An independent registration container
-finishes pinning the updater itself.
+By default, this starts only two containers (`rustdesk-console` and
+`rustdesk-console-web`) with **no `/var/run/docker.sock` mount** and no
+`updater` container. `rustdesk-console` runs as UID/GID `1000`, displays version
+checks and release notes normally, and is updated manually with
+`docker compose pull && docker compose up -d` (or your external orchestrator /
+GitOps workflow).
 
-The project must load the managed override during normal startup. Start it from
-the project directory without an explicit `--file`, or list both files in
-`COMPOSE_FILE`. A tool that runs `docker compose -f compose.yaml` does not load
-`docker-compose.override.yml`; use the project directory from SSH instead.
+### Enabling WebUI one-click updates (`updater` profile)
 
-When registration cannot complete, the updater logs
-`Updater registration unavailable: <reason>` and exits, and Compose restarts it
-to try again. The reason names the deployment requirement that is not met, for
-example `The managed override must start with empty services.`, or the error
-code of a failed operation such as `COMMAND_FAILED`. Command output and
-configuration values are never logged.
+To enable coordinated WebUI one-click updates, enable the optional dedicated
+`updater` service in `.env`:
 
-| Path                          | Purpose                                                      |
-| ----------------------------- | ------------------------------------------------------------ |
-| `data/`                       | SQLite and business files, owned by application UID/GID 1000 |
-| `updater-state/`              | Root-only installation, plans, jobs and recovery backups     |
-| `updater-ipc/`                | Restricted Unix socket, readable by the application group    |
-| `updater-maintenance/`        | Persistent maintenance fence, mounted read-only by the API   |
-| `docker-compose.override.yml` | Backend, web and updater image digests                       |
+```dotenv
+COMPOSE_PROFILES=updater
+# Or combine with the optional hbbs/hbbr server profile:
+# COMPOSE_PROFILES=server,updater
+```
 
-The host project is mounted at the identical absolute path in updater and job
-containers. Its socket path must be shorter than 108 UTF-8 bytes. Do not change
-the directory after registration. Configuration drift blocks execution. External
-Compose includes, `env_file`, remote/rootless daemons and arbitrary orchestration
-are outside the managed deployment contract.
+Then run `docker compose up -d` (or `docker compose --profile updater up -d`).
+Projects started with `docker compose -f <file>`, Synology Container Manager,
+Portainer, or FnOS work when the dedicated `updater` container runs alongside
+`rustdesk-console` and `rustdesk-console-web`.
 
-Only updater and job containers receive the Docker socket. This grants host
-control even without `privileged: true`; protect the project and `.env`, and
-never mount private deployment state into business containers. The backend runs
-as UID/GID 1000; existing files must already be writable by that account. Normal
-startup runs the official database migrations before serving requests.
+When the `updater` profile is enabled:
 
-Subsequent Compose startup reads the pinned override. Updates operate on the
-application services with `--no-deps`. They do not run project `down`, remove
-volumes, upgrade MySQL, or change hbbs/hbbr services.
+1. `rustdesk-console` runs as UID/GID `1000`, never mounts
+   `/var/run/docker.sock`, never mounts `updater-state`, and never receives
+   `GITHUB_TOKEN`. It mounts only the read-only `updater-ipc` and
+   `updater-maintenance` volumes and forwards authenticated administrator update
+   requests to `updater` over `/run/rustdesk-console-updater/control.sock`.
+2. The dedicated `updater` container (`--system-update-mode=docker-daemon`)
+   initializes root-only `/var/lib/rustdesk-console-updater/state` (`0700`,
+   backed by the `updater-state` Docker volume),
+   `/var/lib/rustdesk-console-maintenance/maintenance.json`, and
+   `/run/rustdesk-console-updater/control.sock` (`0660`, GID `1000`). When an
+   administrator confirms an update, `updater` spawns a short-lived helper
+   container (`rustdesk-console-update-<jobId>`) via `/var/run/docker.sock`,
+   inheriting the live `/data`, `updater-state`, `updater-ipc`,
+   `updater-maintenance`, and Docker socket mounts.
+3. Official images on Docker Hub (`databk/...`), GitHub Container Registry
+   (`ghcr.io/databk/...`), and Alibaba Cloud ACR
+   (`crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.com/databk/...`)
+   are supported automatically, pulling by verified SHA-256 digest from the
+   official registry used by each running container (`rustdesk-console` and
+   `updater` must use the same official repository). Air-gapped hosts and
+   private registries are outside online update support and must use manual
+   updates.
+4. During switching, the helper stops `web` and `backend`, backs up SQLite (via
+   the bundled SQLite online backup API) or MySQL plus business files in
+   `DATA_DIR` (leaving co-deployed `hbbs`/`hbbr` `data/server`,
+   `data/server-relay`, and `data/management` untouched), disables automatic
+   restart (`RestartPolicy: no`)
+   on retained `<name>-previous-<planPrefix>` containers so a daemon or host
+   reboot cannot revive `restart: always` instances alongside the new release,
+   creates replacement containers directly from the verified immutable repo
+   digest while preserving identified user differences and adopting new image
+   defaults (environment overrides, fixed port bindings, mounts, Compose labels,
+   and networks), verifies live health, static assets, and updater IPC, updates
+   `updater` itself when needed, synchronizes local `:latest` tags on commit,
+   and cleans up finished helper containers on completion (or rolls back
+   containers, original restart policies, `:latest` tags, and data on failure).
+
+Because the `updater` profile manages live container runtime state and
+intentionally does not mount or rewrite external declarative Compose files or
+orchestrator databases (such as Portainer or Synology Container Manager),
+managed updates enforce the following preflight requirements:
+
+- `rustdesk-console`, `rustdesk-console-web`, and `updater` must track `:latest`
+  as the sole deployment using that official repository on the Docker host, and
+  `rustdesk-console` and `updater` must use the same official registry.
+  Deployments that pin explicit version tags or digests (for example, `:1.12.2`
+  or `@sha256:...`) without a managed Compose override file, or multiple Console
+  stacks sharing the same official `:latest` repository on one host, are blocked
+  in preflight because the updater cannot update external declarative version
+  definitions. On commit, updating local `:latest` tags prevents version
+  regression **only when subsequent container recreation reuses the synchronized
+  local image cache**; external pulls (such as `docker compose pull`,
+  `--pull always`, Compose `pull_policy` rules, or image pruning), host
+  migration, and GitOps / orchestrator redeploys are outside that cache
+  guarantee and should update the declarative configuration directly.
+- `rustdesk-console` must set `SYSTEM_UPDATE_MAINTENANCE_FILE` and mount the
+  exact same `updater-maintenance` and `updater-ipc` storage sources as
+  `updater`, both **read-only** (`:ro`). Neither `rustdesk-console` nor
+  `rustdesk-console-web` may mount `updater-state` (or any path/subpath
+  overlapping it) or `/var/run/docker.sock`. Additional nested mounts inside
+  `DATA_DIR` (such as bind-mounting a database file or subdirectory separately
+  under `/data`) are blocked in preflight so backup and rollback always operate
+  on the exact live business storage.
+- Published host ports must be fixed (ephemeral/dynamic published ports such as
+  `-P` or `HostPort: ""` are blocked in preflight so container recreation cannot
+  silently change exposed host ports).
+- Managed containers must not use `AutoRemove` (`--rm`); both preflight and
+  pre-shutdown checks block `AutoRemove` containers before stopping any service.
+- Standalone Linux Docker Engine (baseline API `1.41+`, negotiated
+  automatically via `/version` up to the tested `1.52` contract or the daemon's
+  `MinAPIVersion`; specific features depend on the daemon API level — for
+  example, per-endpoint static MAC requires `1.44+`, `VolumeOptions.Subpath`
+  requires `1.45+`, and endpoint `GwPriority` requires `1.48+`) / Docker Compose
+  is required. Docker Swarm, Kubernetes, Nomad, and cross-container references
+  (`network_mode`, `ipc`, `pid` set to `container:...`, or `volumes_from`)
+  targeting replaced managed containers are blocked in preflight.
+- Outbound proxy users can configure `HTTPS_PROXY` (and optionally `NO_PROXY`)
+  directly in `.env`; `docker-compose.yml` forwards them to `updater` (and its
+  temporary helper worker), while `HTTP_PROXY` and `ALL_PROXY` are stripped by
+  the updater bootstrap so release manifest requests only use HTTPS proxies and
+  internal HTTP health checks stay direct. To switch all three Console images
+  (`rustdesk-console`, `rustdesk-console-web`, `updater`) together between
+  Docker Hub, GHCR, and Alibaba Cloud ACR, set `CONSOLE_IMAGE_REGISTRY` in
+  `.env` (default `docker.io`, no trailing slash).
+
+Using Docker named volumes (`updater-state`, `updater-ipc`,
+`updater-maintenance`) avoids host long-path issues for the Unix control socket
+in the default template; Linux's Unix domain socket path length limit still
+applies when legacy bind layouts or custom host socket paths are used.
+
+> [!WARNING]
+> Named volumes (`updater-state`, `updater-ipc`, `updater-maintenance`) are
+> scoped to the Compose project name and stored under Docker's data root
+> (typically `/var/lib/docker/volumes/`). Running `docker compose down -v`,
+> renaming the Compose project directory, or changing `-p <project>` will delete
+> or detach `updater-state` (including job journals and recovery backups). Keep
+> the project name stable and never run `down -v` while an update or recovery is
+> incomplete.
+
+| Path / Volume                                                 | Purpose                                                                     |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `data/`                                                       | SQLite and business files, owned by application UID/GID 1000                |
+| `updater-state` (`/var/lib/rustdesk-console-updater`)         | Root-only (`0700`) plans, jobs, and retained recovery backups (`updater` only) |
+| `updater-ipc` (`/run/rustdesk-console-updater`)               | Restricted Unix socket (`0660`, GID `1000`), mounted read-only by the API   |
+| `updater-maintenance` (`/var/lib/rustdesk-console-maintenance`) | Persistent maintenance fence (`maintenance.json`), mounted read-only by the API |
+
+Only the optional `updater` container and short-lived update helper containers
+mount `/var/run/docker.sock`. Keeping the socket out of the internet-facing API
+container reduces direct container-escape exposure, **but mounting
+`/var/run/docker.sock` still grants host container management privileges even
+without `privileged: true`**, and `updater` acts on update requests received
+over `updater-ipc`. Protect `.env`, host mounts, and administrator accounts
+accordingly, or leave the `updater` profile disabled in environments that
+restrict Docker socket access and perform manual updates instead.
+
+Completed Docker update backups on new `updater`-profile installations are
+pruned automatically to retain the most recent `SYSTEM_UPDATE_BACKUP_RETENTION`
+successful backups (default `3`; set `0` or `unlimited` to disable automatic
+pruning). Legacy `1.12.x` Compose layouts preserve their original unlimited
+(`0`) behavior unless `SYSTEM_UPDATE_BACKUP_RETENTION` is explicitly set. Active
+jobs and backups belonging to `recovery_required`, `failed`, or `rolled_back`
+jobs are never pruned automatically.
+
+### Existing 3-container Compose installations (`1.12.x`)
+
+Existing deployments using the older 3-container `docker-compose.yml`
+(`rustdesk-console`, `rustdesk-console-web`, and `updater` with
+`CONSOLE_INSTALL_DIR` and `docker-compose.override.yml`) do **not** need to edit
+their Compose configuration, and in-flight `1.12.x` job supervision is not
+interrupted during handover (upgrades still incur planned application downtime):
+
+- Upgrading from `1.12.x` completes with the original `1.12.x` worker while the
+  new `updater` container provides handover compatibility on `control.sock`.
+- Once the legacy upgrade reaches a terminal state, `updater` hands over to the
+  unified Docker Engine updater daemon and continues managing future one-click
+  updates for `rustdesk-console`, `rustdesk-console-web`, and `updater`, while
+  keeping `docker-compose.override.yml` synchronized (and rolled back on
+  failure) so subsequent `docker compose up -d` invocations do not downgrade.
+- If a legacy `1.12.x` job is interrupted (including `running` or
+  `recovery_required` states) before handover completes, the `updater` container
+  stays in read-only standby, retries restarting a stopped legacy worker up to
+  three times, and surfaces concrete recovery commands if manual intervention is
+  required using the original `1.12.x` release image before handing over.
+- If you later want to migrate to the new `docker-compose.yml` (default
+  2-container manual mode or the zero-config `updater` profile without
+  `CONSOLE_INSTALL_DIR` / `docker-compose.override.yml`), **keep the exact
+  running image version and registry unchanged during layout migration** (do not
+  switch from GHCR/ACR digests to a potentially stale local Docker Hub `:latest`
+  cache):
+  1. First finish or recover any active or failed job in the legacy 3-container
+     layout (retaining its journal and backups until recovery completes) and
+     confirm maintenance is clear.
+  2. Capture the current Compose container IDs and record their image references
+     and exact image IDs:
+     ```bash
+     BACKEND_ID="$(docker compose ps -q rustdesk-console)"
+     WEB_ID="$(docker compose ps -q rustdesk-console-web)"
+     test -n "$BACKEND_ID" && test -n "$WEB_ID"
+     docker inspect -f '{{.Name}} {{.Config.Image}} -> {{.Image}}' \
+       "$BACKEND_ID" "$WEB_ID"
+     ```
+  3. Replace `docker-compose.yml` with the current template, remove
+     `docker-compose.override.yml`, and remove `CONSOLE_INSTALL_DIR` from
+     `.env`, preserving the exact currently running images:
+     - **To keep WebUI one-click updates (`updater` profile)**: set
+       `COMPOSE_PROFILES=updater` (or `COMPOSE_PROFILES=server,updater` if using
+       `hbbs`/`hbbr`) in `.env`, tag each currently running image ID onto
+       `:latest` of its **same** official repository (for example,
+       `ghcr.io/databk/...:latest` if `docker-compose.override.yml` ran GHCR),
+       and set those exact `<same-repo>:latest` references on
+       `rustdesk-console`, `rustdesk-console-web`, and `updater` in
+       `docker-compose.yml`:
+       ```bash
+       docker tag "$(docker inspect -f '{{.Image}}' "$BACKEND_ID")" <same-backend-repo>:latest
+       docker tag "$(docker inspect -f '{{.Image}}' "$WEB_ID")" <same-web-repo>:latest
+       ```
+     - **To switch to the default 2-container layout without Docker socket
+       (manual updates)**: leave `updater` out of `COMPOSE_PROFILES`, copy
+       the exact `<repo>@sha256:...` digests from `docker-compose.override.yml`
+       (or your desired tags) into `docker-compose.yml`, and explicitly stop
+       and remove the old `updater` container (Compose does not treat profiled
+       services as orphans):
+       ```bash
+       docker compose --profile updater rm -sf updater
+       ```
+  4. Recreate containers without pulling so Docker Compose cannot fetch or fall
+     back to a different version or cached tag:
+     ```bash
+     docker compose up -d --pull never --remove-orphans
+     ```
+  5. Re-query container IDs and confirm the running image IDs match step 2:
+     ```bash
+     NEW_BACKEND_ID="$(docker compose ps -q rustdesk-console)"
+     NEW_WEB_ID="$(docker compose ps -q rustdesk-console-web)"
+     docker inspect -f '{{.Name}} {{.Image}}' "$NEW_BACKEND_ID" "$NEW_WEB_ID"
+     ```
 
 ## Standard Linux installation
 
@@ -119,9 +293,44 @@ the fence. Failed switching restores the old release and matching data only befo
 a durable commit decision. After `commit_decided` or `restore_decided`, recovery
 never replays an old snapshot over newly accepted writes.
 
-An unprovable recovery remains `recovery_required` with maintenance active. On Linux,
-run `sudo rustdesk-console-recover JOB_UUID`; on Docker, use the recorded immutable
-backend image and verified mounts with `--system-update-mode=recover --job-id=JOB_UUID`.
+An unprovable recovery remains `recovery_required` with maintenance active. On
+Linux, run `sudo rustdesk-console-recover JOB_UUID`. On Docker (`updater`
+profile), confirm the Compose project volume names (`docker volume ls`) and run
+the recorded immutable backend image with all required mounts and environment
+variables (quote paths containing spaces):
+
+```bash
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "$(pwd)/data:/data" \
+  -v '<project>_updater-state:/var/lib/rustdesk-console-updater' \
+  -v '<project>_updater-ipc:/run/rustdesk-console-updater' \
+  -v '<project>_updater-maintenance:/var/lib/rustdesk-console-maintenance' \
+  -e SYSTEM_UPDATE_STATE_DIR=/var/lib/rustdesk-console-updater/state \
+  -e SYSTEM_UPDATE_IPC_DIR=/run/rustdesk-console-updater \
+  -e SYSTEM_UPDATE_MAINTENANCE_FILE=/var/lib/rustdesk-console-maintenance/maintenance.json \
+  -e DATA_DIR=/data \
+  '<recorded-backend-image-digest>' \
+  --system-update-mode=recover --job-id='<JOB_UUID>'
+```
+
+For a legacy `1.12.x` compatibility deployment (where the interrupted job was
+created by a `1.12.x` Compose updater), recover with the **original `1.12.x`
+backend/worker image** and pass `SYSTEM_UPDATE_INSTALLATION` (not
+`SYSTEM_UPDATE_STATE_DIR`):
+
+```bash
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v "${CONSOLE_INSTALL_DIR}:${CONSOLE_INSTALL_DIR}" \
+  -e "SYSTEM_UPDATE_INSTALLATION=${CONSOLE_INSTALL_DIR}/updater-state/installation.json" \
+  '<original-1.12-image-digest>' \
+  --system-update-mode=recover --job-id='<JOB_UUID>'
+```
+
+If the installation uses a custom Docker socket path instead of
+`/var/run/docker.sock`, mount that socket at its in-container path and pass
+`-e "DOCKER_SOCKET=<in-container-socket-path>"`.
 Inspect the private journal and retained backup if automatic recovery refuses.
 Do not start another job, delete locks, clear maintenance or replace data to hide
 an unresolved state.
@@ -134,9 +343,15 @@ and checks expanded allocation before extraction, retaining 16 MiB release headr
 Backup/restore capacity depends on database and business-file size. Later I/O errors
 use the normal protected recovery path; estimates do not reserve space.
 
-Current releases, backups and unresolved recovery materials are retained. This
-version does not automatically prune them. Remove retained materials only after
-confirming that no active or unresolved job needs them.
+On Linux systemd installations, current releases, backups and unresolved recovery
+materials are retained and not automatically pruned. On Docker installations
+using the new `updater` profile, older backups from completed (`succeeded`) jobs
+beyond `SYSTEM_UPDATE_BACKUP_RETENTION` (default `3`) are pruned automatically,
+while legacy `1.12.x` layouts retain unlimited backups unless
+`SYSTEM_UPDATE_BACKUP_RETENTION` is explicitly configured; active jobs and
+unresolved recovery materials (`recovery_required`, `failed`, `rolled_back`) are
+always retained. Remove retained materials manually only after confirming that
+no active or unresolved job needs them.
 
 Maintainers supply a tested `peer_version_range` on release dispatch. Docker and
 native bundles share a fixed version and source commit. `update-manifest.json` is

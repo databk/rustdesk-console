@@ -22,7 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test -- --runInBand
-      - run: node --test network/*.test.mjs scripts/*.test.mjs
+      - run: node --test network/*.test.mjs scripts/*.test.mjs deployment/compose-bootstrap.test.mjs
 
   server-profile:
     name: Native server profile integration
@@ -164,6 +164,7 @@ jobs:
   docker-build:
     name: Docker Build Check
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -175,6 +176,102 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          load: true
+          tags: databk/rustdesk-console:ci-test
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Verify entrypoint privilege isolation and optional updater profile
+        run: |
+          set -eu
+          docker run --rm --entrypoint node \
+            -v "$PWD/deployment:/tmp/deployment:ro" \
+            databk/rustdesk-console:ci-test \
+            --test /tmp/deployment/docker-entrypoint.test.mjs
+
+          DATA_DIR=$(mktemp -d)
+          trap 'docker rm -f console-api console-updater >/dev/null 2>&1 || true; docker volume rm console-ci-state console-ci-ipc console-ci-maint >/dev/null 2>&1 || true; docker network rm console-ci-net >/dev/null 2>&1 || true; sudo rm -rf "$DATA_DIR"' EXIT
+
+          docker network create console-ci-net >/dev/null
+
+          # Verify the API container drops to 1000:1000, ignores legacy SERVER_MANAGEMENT_LOCAL=1,
+          # and cannot access /var/run/docker.sock even if mounted by mistake.
+          docker run --rm \
+            -e SERVER_MANAGEMENT_LOCAL=1 \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            databk/rustdesk-console:ci-test \
+            sh -ec 'test "$(id -u)" = 1000 && test "$(id -g)" = 1000 && test ! -r /var/run/docker.sock && test ! -w /var/run/docker.sock'
+
+          docker run -d --name console-api \
+            --network console-ci-net \
+            -e JWT_SECRET=ci-test-secret \
+            -e ADMIN_PASSWORD=ci-test-password \
+            -e SYSTEM_UPDATE_SOCKET=/run/rustdesk-console-updater/control.sock \
+            -e SYSTEM_UPDATE_MAINTENANCE_FILE=/var/lib/rustdesk-console-maintenance/maintenance.json \
+            -p 127.0.0.1:23001:3000 \
+            -v "$DATA_DIR:/data" \
+            -v console-ci-ipc:/run/rustdesk-console-updater:ro \
+            -v console-ci-maint:/var/lib/rustdesk-console-maintenance:ro \
+            databk/rustdesk-console:ci-test
+
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:23001/api/system-update/health" >/dev/null 2>&1; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ok" != 1 ]; then
+            docker logs console-api || true
+            exit 1
+          fi
+          docker exec console-api sh -c 'test ! -e /run/rustdesk-console-updater/control.sock'
+
+          # Start the optional dedicated updater container and verify IPC over the read-only API mount.
+          docker run -d --name console-updater \
+            --network console-ci-net \
+            -e SYSTEM_UPDATE_ROLE=updater \
+            -e SYSTEM_UPDATE_STATE_DIR=/var/lib/rustdesk-console-updater/state \
+            -e SYSTEM_UPDATE_IPC_DIR=/run/rustdesk-console-updater \
+            -e SYSTEM_UPDATE_MAINTENANCE_FILE=/var/lib/rustdesk-console-maintenance/maintenance.json \
+            -e SYSTEM_UPDATE_SOCKET_GID=1000 \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$DATA_DIR:/data" \
+            -v console-ci-state:/var/lib/rustdesk-console-updater \
+            -v console-ci-ipc:/run/rustdesk-console-updater \
+            -v console-ci-maint:/var/lib/rustdesk-console-maintenance \
+            databk/rustdesk-console:ci-test \
+            --system-update-mode=docker-daemon
+
+          sock_ok=0
+          for _ in $(seq 1 30); do
+            if docker exec -u 1000 console-api node -e '
+              const http = require("node:http");
+              const req = http.request({ socketPath: "/run/rustdesk-console-updater/control.sock", method: "POST", path: "/" }, (res) => {
+                process.exit(res.statusCode === 200 ? 0 : 1);
+              });
+              req.on("error", () => process.exit(1));
+              req.end(JSON.stringify({ operation: "health", body: {} }));
+            ' >/dev/null 2>&1; then
+              sock_ok=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$sock_ok" != 1 ]; then
+            docker logs console-updater || true
+            docker logs console-api || true
+            exit 1
+          fi
+
+      - name: Setup Node.js for real Docker updater integration tests
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Run real Docker updater fault-injection and recovery integration tests
+        env:
+          DOCKER_UPDATER_TEST_IMAGE: databk/rustdesk-console:ci-test
+        run: node --test test/docker-updater/real-docker.integration.mjs

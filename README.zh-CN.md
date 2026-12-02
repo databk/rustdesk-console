@@ -82,7 +82,7 @@ Console 不替代 hbbs/hbbr。它管理的是"谁可以使用、能管理哪些�
 
 | 方式 | 适合场景 | 是否支持界面内自动更新 |
 | --- | --- | --- |
-| Docker Compose | 生产环境首选，Linux Docker 主机 | ✅ 支持 |
+| Docker Compose | 生产环境首选，Linux Docker 主机 | ✅ 支持（按需启用 `updater` profile） |
 | 预编译二进制 + `install-linux.sh` | 全新 Linux + systemd 主机，不想依赖 Docker | ✅ 支持 |
 | Docker CLI 手动运行 | 临时测试、已有自定义编排 | ❌ 手动更新 |
 | 源码运行 | 开发、二次开发 | ❌ 手动更新 |
@@ -94,38 +94,27 @@ Console 不替代 hbbs/hbbr。它管理的是"谁可以使用、能管理哪些�
 
 ### 1. 准备文件
 
-在 Linux Docker 主机上新建一个专用目录，例如 `/opt/rustdesk-console-compose`，下载以下三个文件到该目录：
+在 Linux Docker 主机上新建一个目录（例如 `/opt/rustdesk-console`），下载以下两个文件到该目录：
 
 - [`docker-compose.yml`](docker-compose.yml)
-- [`docker-compose.override.yml`](docker-compose.override.yml)
 - [`.env.example`](.env.example)
 
-### 2. 生成配置
+### 2. 配置 `.env`
 
 ```bash
-cd /opt/rustdesk-console-compose
+cd /opt/rustdesk-console
 cp .env.example .env
 chmod 600 .env
 ```
 
-编辑 `.env`，至少设置以下三项：
+编辑 `.env`，取消注释并填写两项必填配置：
 
 ```dotenv
 # 随机生成，例如：openssl rand -hex 32
 JWT_SECRET=请替换为足够长的随机字符串
-
-# 初始超级管理员密码，首次启动时使用
+# 初始超级管理员密码（用户名固定为 databk），仅首次初始化生效
 ADMIN_PASSWORD=请替换为强密码
-
-# 必须是本目录在宿主机上的绝对路径
-CONSOLE_INSTALL_DIR=/opt/rustdesk-console-compose
 ```
-
-说明：
-
-- `CONSOLE_INSTALL_DIR` 必须与实际目录完全一致。注册自动更新后不要移动或重命名该目录。
-- `docker-compose.override.yml` 由更新器维护，初始内容应为 `services: {}`，不要把自己的配置写进去。
-- 路径尽量短。更新器使用的 Unix socket 路径必须短于 108 个 UTF-8 字节。
 
 ### 3. 启动
 
@@ -133,39 +122,100 @@ CONSOLE_INSTALL_DIR=/opt/rustdesk-console-compose
 docker compose up -d
 ```
 
-启动后访问：
+默认启动 2 个容器（`rustdesk-console` 后端与 `rustdesk-console-web` 前端），启动后浏览器访问：
 
 ```text
 http://服务器IP:21114
 ```
 
-默认会启动三个容器：
+默认模式下通过 `docker compose pull && docker compose up -d` 手动更新（控制台右上角仍会提示新版本，但不会自动升级）。如需开启界面一键更新、配套部署服务端或切换镜像源，请按需展开下方说明；修改 `.env` 后重新执行 `docker compose up -d` 即可生效。
 
-| 容器 | 作用 |
-| --- | --- |
-| `rustdesk-console` | 后端 API（容器内 `3000` 端口，不直接对外） |
-| `rustdesk-console-web` | 前端 Nginx，映射到宿主机 `21114` |
-| `updater` | 受控更新器，挂载 Docker socket 但默认不会自动升级 |
+<details>
+<summary>按需启用：界面一键更新（<code>updater</code>）</summary>
 
-### 4. 同时部署 RustDesk 服务端（可选）
+希望在管理界面中直接触发受控更新（校验官方稳定版清单、自动备份数据、执行迁移、失败自动回滚）时，在 `.env` 中加入：
 
-如果还没有 hbbs/hbbr，可以让 Compose 一并启动：
+```dotenv
+COMPOSE_PROFILES=updater
+```
+
+重新执行 `docker compose up -d` 会额外启动独立的 `updater` 容器。
+
+> **关于 `/var/run/docker.sock`**：启用 `updater` 后，`updater` 及其执行更新时的临时任务容器需要挂载宿主机 `/var/run/docker.sock`，以便调用 Docker 引擎拉取镜像并重建容器（对外提供服务的业务 API 容器始终不挂载该 socket）。
+> `/var/run/docker.sock` 是 Docker 守护进程的控制接口，挂载它意味着该容器拥有管理宿主机容器的权限（即使未开启 `privileged`）。请保护好部署目录、`.env` 和管理员凭据；若安全规范不允许容器访问 Docker socket，请保持默认不启用 `updater`，改为手动更新。
+
+常用可选参数：
+
+- `SYSTEM_UPDATE_BACKUP_RETENTION=3`：保留最近几份已完成更新的备份（默认 `3`，设为 `0` 或 `unlimited` 关闭自动清理）。
+- `SYSTEM_UPDATE_MYSQL_EXCLUSIVE_SCHEMA=true`：使用 MySQL / MariaDB 时需显式开启，确认该库专用于本应用。
+
+完整规则与恢复方式见[系统更新](#系统更新)及 [Managed system updates](docs/system-update.md)。
+
+</details>
+
+<details>
+<summary>按需启用：配套 RustDesk 服务端（<code>server</code> — <code>databk/rustdesk-server</code>）</summary>
+
+`server` profile 启动的是本项目配套维护的 [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) 镜像（包含 `hbbs` 和 `hbbr`），与标准 RustDesk 客户端协议完全兼容。
+
+**相比原版开源 `hbbs`/`hbbr` 的优势**：
+
+- **内置管理 API，可在控制台集中管控**：原版开源服务端不提供管理控制接口；`databk/rustdesk-server` 内置 `/v1` 管理 API，可在 Console 网页中直接查看节点与中继状态、查看并断开活跃中继会话、实时查看日志、修改并应用服务配置，以及统一管理并同步设备 ID / IP 封禁黑名单。
+- **零侵入式多中继接入**：`hbbr` 通过出站 WebSocket 自动向 `hbbs` 注册并由 `hbbs` 代理管理，无需在每台节点安装 agent，也无需挂载 `docker.sock`。
+- **设备生命周期与异常诊断联动**：在 Console 删除设备时可同步通知 `hbbs` 释放设备 ID，并结合 `hbbs` 注册状态补全设备 IP 及排查在线状态异常。
+- **开箱衔接网页远控且更新隔离**：同一 Compose 内网可直接配合 Console 网页远控使用；`hbbs`（`./data/server`）与 `hbbr`（`./data/server-relay`）数据独立，Console 更新不会启停或改动服务端。
+
+在 `.env` 中加入以下配置（如需同时开启界面一键更新，改为 `COMPOSE_PROFILES=server,updater`）：
 
 ```dotenv
 COMPOSE_PROFILES=server
 RUSTDESK_RELAY_ADDRESS=relay.example.com:21117
-SERVER_MANAGEMENT_TOKEN=至少32位随机字符串
+SERVER_MANAGEMENT_TOKEN=请替换为至少32位随机字符串
 ```
 
-然后重新执行 `docker compose up -d`。详见[集成 hbbs / hbbr](#集成-hbbs--hbbr-服务器管理)。
+执行 `docker compose up -d` 后，登录 Console 进入 **设置 → 服务器管理连接**，填写管理地址 `http://hbbs:21120` 与相同的 `SERVER_MANAGEMENT_TOKEN` 即可。端口说明与详细用法见[集成 hbbs / hbbr 服务器管理](#集成-hbbs--hbbr-服务器管理)。
 
-### 5. 生产环境注意事项
+</details>
 
-- 不要直接把未加密的 `21114` 暴露到公网。请在前面放 HTTPS 反向代理。
+<details>
+<summary>按需配置：切换官方镜像源（阿里云 ACR / GHCR）与代理</summary>
+
+**切换官方镜像源**：在 `.env` 中设置 `CONSOLE_IMAGE_REGISTRY`（填写仓库主机名，不带末尾斜杠，默认 `docker.io`），即可统一切换 `rustdesk-console`、`rustdesk-console-web` 和 `updater` 的镜像源（均支持 `linux/amd64` 与 `linux/arm64`）：
+
+```dotenv
+# Docker Hub（默认）：docker.io
+# GitHub Container Registry：ghcr.io
+# 阿里云 ACR（国内推荐）：crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.com
+CONSOLE_IMAGE_REGISTRY=crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.com
+```
+
+**直连 GitHub 受限时（仅启用 `updater` 需要）**：
+
+```dotenv
+# 仅用于 updater 拉取 GitHub 更新清单（约 2 KB），镜像本体仍由宿主机 Docker 从上方镜像源直接拉取
+HTTPS_PROXY=http://192.168.1.2:7890
+NO_PROXY=localhost,127.0.0.1
+# 共享出口易触发 GitHub API 60 次/小时限流时，可填写只读 Token 提升至 5,000 次/小时
+# GITHUB_TOKEN=
+```
+
+修改 `.env` 后执行 `docker compose up -d` 生效。
+
+</details>
+
+<details>
+<summary>从旧版 1.12.x Compose 模板迁移</summary>
+
+如果此前使用的是带 `docker-compose.override.yml` 的旧版三容器模板，切换至新版 `docker-compose.yml` 时请按[迁移步骤](docs/system-update.md#existing-3-container-compose-installations-112x)移除残留的 `docker-compose.override.yml`，否则 Compose 会继续加载旧的镜像摘要锁定文件，导致手动更新不生效或预检报 `DEPLOYMENT_IMAGE_PINNED`。
+
+</details>
+
+### 4. 生产环境注意事项
+
+- 不要直接把未加密的 `21114` 暴露到公网，请在前面放置 HTTPS 反向代理。
 - 首次登录后立即修改默认管理员密码。
-- 保护好 `.env`、`data/`、`updater-state/` 和备份文件。
-- 后端以 UID/GID `1000` 运行，`data/` 需要对该账号可写。
-- 只有 `updater` 和更新任务容器挂载 Docker socket，不要把这些目录再挂进业务容器。
+- 保护好 `.env`、`data/` 和恢复快照。
+- 后端业务进程以 UID/GID `1000` 运行，`data/` 需要对该账号可写。
 
 ## 方式二：Docker CLI
 
@@ -295,19 +345,22 @@ npm run start:prod
 - 自动更新要求该 schema 专用于本应用，并显式设置 `SYSTEM_UPDATE_MYSQL_EXCLUSIVE_SCHEMA=true`。
 - 多副本部署时，先单独执行一次迁移，再给所有副本设置 `DB_MIGRATE_ON_START=0`。标准 Compose 已将该变量透传给后端。
 
-### Compose 与服务端
+### Compose、镜像源与更新器
 
 | 变量 | 说明 |
 | --- | --- |
-| `CONSOLE_INSTALL_DIR` | Compose 项目目录的宿主机绝对路径，自动更新必需 |
-| `COMPOSE_PROFILES` | 设为 `server` 时一并启动 hbbs/hbbr |
-| `RUSTDESK_RELAY_ADDRESS` | 对外公布的中继地址，例如 `relay.example.com:21117` |
-| `SERVER_MANAGEMENT_TOKEN` | hbbs/hbbr 管理令牌，至少 32 位随机字符 |
-| `SYSTEM_UPDATE_MYSQL_EXCLUSIVE_SCHEMA` | 确认 MySQL schema 专用于本应用 |
-| `SYSTEM_UPDATE_INSTALLATION` | 更新器安装记录路径，由标准部署生成 |
-| `SYSTEM_UPDATE_SOCKET` | 更新器 Unix socket 路径，由标准部署生成 |
-| `SYSTEM_UPDATE_MAINTENANCE_FILE` | 维护栅栏文件路径，由标准部署生成 |
-| `SYSTEM_UPDATE_COMPOSE_ROOT` | Compose 项目根目录 |
+| `COMPOSE_PROFILES` | 控制随 Console（后端 + 前端）一并启动哪些可选服务：<br>• 留空（默认）：仅启动 Console，使用手动更新，可配合已有 `hbbs`/`hbbr`<br>• `updater`：额外启动独立界面一键更新容器（会挂载 `/var/run/docker.sock`）<br>• `server`：额外启动本项目配套的 `databk/rustdesk-server`（含内置管理 API 的 `hbbs` + `hbbr`，兼容标准 RustDesk 客户端）<br>• `server,updater`：同时启用配套服务端与界面一键更新 |
+| `CONSOLE_IMAGE_REGISTRY` | Console 三个服务（后端/前端/`updater`）的官方镜像仓库主机名（不带末尾斜杠），默认 `docker.io`（Docker Hub）；可设为 `ghcr.io`（GitHub Container Registry）或阿里云 ACR `crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.com`（国内推荐） |
+| `RUSTDESK_RELAY_ADDRESS` | 对外公布给 RustDesk 客户端的中继地址（`host:port`），例如 `relay.example.com:21117`（仅启用 `server` profile 时必填） |
+| `SERVER_MANAGEMENT_TOKEN` | Console 与本项目 `databk/rustdesk-server`（`hbbs`/`hbbr`）之间的共享管理令牌，至少 32 位随机字符（仅启用 `server` profile 时必填） |
+| `HTTPS_PROXY` / `NO_PROXY` | 透传给 `updater` 及其临时更新 worker，用于在直连 GitHub 受限时拉取官方更新清单；`HTTP_PROXY`/`ALL_PROXY` 会被自动剥离，不影响内网健康检查，也不影响 Docker 走 ACR 拉取镜像本体 |
+| `GITHUB_TOKEN` | 仅透传给 `updater` 并只发往 `api.github.com`（业务 API 容器启动时清除），用于把 GitHub Releases API 限额从 60 次/小时提高到 5,000 次/小时 |
+| `SYSTEM_UPDATE_MYSQL_EXCLUSIVE_SCHEMA` | 确认 MySQL/MariaDB schema 专用于本应用（MySQL 自动更新必填 `true`） |
+| `SYSTEM_UPDATE_BACKUP_RETENTION` | `updater` 自动更新保留的已完成更新备份数量，默认 `3`（设为 `0` 或 `unlimited` 关闭自动清理；活动任务和恢复材料永不自动清理） |
+| `SYSTEM_UPDATE_BACKEND_CONTAINER` / `SYSTEM_UPDATE_WEB_CONTAINER` | 仅非 Compose 自定义 Docker 拓扑时用于显式指定配对的后端/前端容器名 |
+| `SYSTEM_UPDATE_INSTALLATION` | Linux systemd 更新器安装记录路径，由标准安装器生成 |
+| `SYSTEM_UPDATE_SOCKET` | 更新器 Unix socket 路径，由标准部署自动生成 |
+| `SYSTEM_UPDATE_MAINTENANCE_FILE` | 维护栅栏文件路径，由标准部署自动生成 |
 | `SYSTEM_UPDATE_SOCKET_GID` | 可访问更新器 socket 的组 ID，默认 `1000` |
 | `SOURCE_COMMIT` | 由官方构建注入，生产环境不要覆盖 |
 
@@ -387,7 +440,7 @@ npm run start:prod
 
 ## 集成 hbbs / hbbr 服务器管理
 
-Console 通过 hbbs 的管理 API（`/v1`）管理整个服务端。hbbr 通过出站 WebSocket 注册到 hbbs，再由 hbbs 代理，因此 Console 只需要**一个地址和一个令牌**，不需要每台节点装 agent，也不需要挂载 Docker socket。
+本功能配套使用本项目维护的 [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) 镜像（与标准 RustDesk 客户端协议兼容，并在原版开源 `hbbs`/`hbbr` 基础上内置 `/v1` 管理 API）。Console 通过 `hbbs` 的管理 API 集中管理节点状态、中继会话、实时日志、运行配置与封禁规则；`hbbr` 通过出站 WebSocket 自动注册到 `hbbs` 并由其代理，因此 Console 只需要**一个地址和一个令牌**，不需要每台节点装 agent，也不需要挂载 Docker socket。
 
 ### 使用 Compose 的 `server` profile
 
@@ -445,7 +498,7 @@ docker compose up -d
 
 - 在 `21114` 前放 HTTPS 反向代理，不要让明文登录暴露在公网。
 - `21120` 不要发布到宿主机。
-- 启用自动更新后不要随意修改 Compose 端口映射，配置漂移会阻止更新执行。
+- 启用自动更新时请保持固定宿主机端口映射（不要使用随机动态端口 `-P`）；旧版 `1.12.x` 启用 Compose 配置指纹校验时修改端口映射会触发配置漂移。
 - 受控更新器不会启动、停止或升级 hbbs/hbbr。
 
 ### 从旧版布局迁移
@@ -488,14 +541,14 @@ docker compose up -d
 
 支持受控更新的部署：
 
-- 标准 Docker Compose 部署
+- Linux Docker 部署（要求 Docker Engine API `1.41+`，在 `.env` 中设置 `COMPOSE_PROFILES=updater` 启用独立 `updater` 容器；支持通过 Docker Compose、群晖 Container Manager、Portainer、fnOS 等方式运行；要求后端、前端与 `updater` 使用官方在线镜像源的 `:latest` 镜像、固定端口映射且非 `--rm` 或 Swarm/Kubernetes 编排）
 - 标准 Linux + systemd 安装（`install-linux.sh`）
 
-其他部署（直接运行可执行文件、源码、Windows/macOS）需要手动更新，并在启动前执行数据库迁移。
+其他部署（默认两容器无 `updater` profile、禁外网或私有镜像仓库、直接运行可执行文件、源码、Windows/macOS）使用手动更新，并在启动前执行数据库迁移。
 
 ### 更新做了什么
 
-1. 校验正在运行的 Compose 服务、挂载、配置哈希、官方 manifest 和镜像 digest；
+1. 校验正在运行的后端/前端/`updater` 容器、持久化挂载、官方 manifest 和镜像 SHA-256 digest（Linux systemd 同时校验受控配置文件哈希）；
 2. 下载并验证目标版本；
 3. 进入维护模式，阻止新的业务请求和后台写入；
 4. 备份数据库和业务文件；
@@ -507,9 +560,10 @@ docker compose up -d
 - 更新前仍建议自行做一次可验证的备份。
 - MySQL 备份需要应用 schema 的读取/恢复权限；密码通过受保护的 option file 传递，不会出现在命令行。
 - 更新不会执行项目级 `down`、不会删除 volume、不会升级 MySQL、不会改动 hbbs/hbbr。
-- 不要随意修改 `CONSOLE_INSTALL_DIR`、Compose 文件、`.env` 或挂载；配置漂移会阻止更新。
-- 更新器与任务容器需要 Docker socket，这等同于宿主机控制权限。保护好部署目录和 `.env`。
-- 如果出现 `recovery_required`，不要删除锁、清理维护标记或替换数据来"绕过"。Linux 使用 `sudo rustdesk-console-recover JOB_UUID`，Docker 使用记录下来的不可变后端镜像和 `--system-update-mode=recover --job-id=JOB_UUID`。
+- 业务 API 容器永远不挂载 `/var/run/docker.sock` 和 `updater-state`，仅可选的 `updater` 容器和临时更新任务容器挂载 Docker socket。需要注意：挂载 `/var/run/docker.sock` 仍等同于宿主机容器管理权限（即使未开 `privileged`），请保护好部署目录、`.env` 和管理员凭据；不允许容器访问 Docker socket 的环境请保持 `updater` 关闭并改用手动更新。
+- Docker 新 `updater` profile 自动更新默认仅保留最近 `3` 次已完成更新的备份（旧版 `1.12.x` 布局未设置 `SYSTEM_UPDATE_BACKUP_RETENTION` 时保留原有无限留存行为；活动任务和 `recovery_required`/`failed`/`rolled_back` 恢复材料永不自动清理）。
+- 提交时同步本机 `:latest` 标签仅在后续重建复用已同步本机缓存时避免回退；外部主动拉取（如 `docker compose pull` / `--pull always`）、缓存清理、迁移宿主机或 GitOps 声明式重新部署不在本机缓存保证范围内。
+- 如果出现 `recovery_required`，不要删除锁、清理维护标记或替换数据来"绕过"。Linux 使用 `sudo rustdesk-console-recover JOB_UUID`；Docker（`updater` profile）使用对应版本的后端镜像挂载 `/data`、项目的 `updater-state`/`updater-ipc`/`updater-maintenance` 卷（通常带 `<项目名>_` 前缀，可通过 `docker volume ls` 确认）及 `/var/run/docker.sock`，并传入 `-e SYSTEM_UPDATE_STATE_DIR=/var/lib/rustdesk-console-updater/state --system-update-mode=recover --job-id=JOB_UUID`。
 
 完整说明见 [Managed system updates](docs/system-update.md)。
 
@@ -540,7 +594,7 @@ data/rustdesk-console.db
 
 - 手动部署：停止服务 → 恢复数据库和业务文件 → 执行 `migrate` → 启动服务 → 用 `show-migrations` 确认没有待执行迁移。
 - 受控更新：使用更新器保留的备份和恢复流程，不要用旧快照覆盖已经确认提交后的新写入。
-- 迁移到新机器：保持 `DATA_DIR` 内容完整，同时带走 `.env`、Compose 文件和密钥；如果使用自动更新，`CONSOLE_INSTALL_DIR` 必须保持相同绝对路径，或在恢复后重新注册。
+- 迁移到新机器：保持 `DATA_DIR` 内容完整，同时带走 `.env`、Compose 文件和密钥即可。
 
 ### 数据库迁移
 
@@ -645,14 +699,9 @@ map $http_upgrade $connection_upgrade {
 
 ### 6. 无法触发系统更新
 
-- 只有标准 Compose 或标准 Linux systemd 安装支持；
-- 检查 `CONSOLE_INSTALL_DIR` 是否为真实绝对路径；
-- 检查 `updater` 容器是否运行；
-- 不要使用外部 Compose `include`、`env_file`、远程/rootless daemon 或自定义编排；
-- 检查更新器 socket 路径是否短于 108 字节；
-- 配置文件、挂载或镜像 digest 发生变化会阻止更新；
-- 必须让 Compose 加载 `docker-compose.override.yml`。请进入项目目录直接执行 `docker compose up -d`，不要显式传 `-f`；群晖 Container Manager 的项目若使用固定文件启动，请在 SSH 中按上述方式重新启动；
-- 更新器会直接对比运行容器与当前 Compose 配置，不依赖 Compose 版本相关的 `config-hash`；但修改 Compose 文件后未重新创建容器仍会阻止注册。
+- Docker 部署需在 `.env` 中启用 `COMPOSE_PROFILES=updater`（或 `server,updater`）启动独立 `updater` 容器，确保 `/data` 持久化挂载正常、容器未启用 `--rm` 且使用固定宿主机端口，且前后端及 `updater` 镜像来自官方在线源（Docker Hub、GHCR 或阿里云 ACR）的 `:latest` 稳定发行版（`:nightly` 构建、禁外网环境和私有镜像仓库不支持界面在线自动更新）；
+- 标准 Linux 部署需通过官方 `install-linux.sh` 安装并保持 `/etc/rustdesk-console/` 配置文件指纹一致；
+- 使用 MySQL / MariaDB 时需显式设置 `SYSTEM_UPDATE_MYSQL_EXCLUSIVE_SCHEMA=true` 以确认应用独占该 schema。
 
 ### 7. 升级后服务无法启动
 
@@ -684,15 +733,14 @@ map $http_upgrade $connection_upgrade {
 
 ### Compose 部署
 
-| 路径 | 用途 |
+| 路径 / 卷 | 用途 |
 | --- | --- |
-| `data/` | SQLite 数据库、头像、Nexus 构建产物等业务文件，属主为 UID/GID `1000` |
+| `data/` | SQLite 数据库、头像、构建产物等业务文件，属主为 UID/GID `1000` |
+| 卷 `updater-state`（`/var/lib/rustdesk-console-updater`） | 仅 `updater` 与更新任务容器挂载的 root 私有目录（`0700`），存放计划、任务记录和恢复备份 |
+| 卷 `updater-ipc`（`/run/rustdesk-console-updater`） | 受限 Unix socket（`0660`，GID `1000`），后端容器只读挂载 |
+| 卷 `updater-maintenance`（`/var/lib/rustdesk-console-maintenance`） | 持久化维护栅栏文件，后端容器只读挂载 |
 | `data/server/` | hbbs 密钥、`db_v2.sqlite3`、管理数据 |
 | `data/server-relay/` | hbbr 数据和黑名单文件 |
-| `updater-state/` | 仅 root 可读的安装记录、计划、任务和恢复备份 |
-| `updater-ipc/` | 受限 Unix socket |
-| `updater-maintenance/` | 维护栅栏文件，以只读方式挂载给 API |
-| `docker-compose.override.yml` | 更新器写入的后端/前端/更新器镜像 digest |
 | `.env` | 部署配置，包含密钥，权限设为 `600` |
 
 ### 标准 Linux 安装

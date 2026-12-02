@@ -78,6 +78,15 @@ describe('native SQLite online backup, hbbs/hbbr exclusion, and incomplete backu
       'relay-live-list',
       { mode: 0o600 },
     );
+    await fs.mkdir(join(dataDir, 'management'), {
+      recursive: true,
+      mode: 0o700,
+    });
+    await fs.writeFile(
+      join(dataDir, 'management', 'hbbs-bans.json'),
+      '{"bans":[]}',
+      { mode: 0o644 },
+    );
 
     // Leave committed rows solely in the WAL without checkpointing (works on Node >= 20 via sqlite3).
     const child = spawnSync(
@@ -130,6 +139,10 @@ describe('native SQLite online backup, hbbs/hbbr exclusion, and incomplete backu
       join(dataDir, 'server', 'live-peer.txt'),
       'connected-during-update',
     );
+    await fs.writeFile(
+      join(dataDir, 'management', 'hbbs-bans.json'),
+      '{"bans":["live-ban-during-update"]}',
+    );
 
     await adapter.restore(context, snapshot);
 
@@ -153,6 +166,9 @@ describe('native SQLite online backup, hbbs/hbbr exclusion, and incomplete backu
     expect(
       await fs.readFile(join(dataDir, 'server-relay', 'blacklist.txt'), 'utf8'),
     ).toBe('relay-live-list');
+    expect(
+      await fs.readFile(join(dataDir, 'management', 'hbbs-bans.json'), 'utf8'),
+    ).toBe('{"bans":["live-ban-during-update"]}');
   });
 
   it('rejects a 0-byte incomplete backup file even though SQLite integrity_check returns ok on empty files', async () => {
