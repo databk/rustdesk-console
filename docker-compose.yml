@@ -1,6 +1,6 @@
 services:
   rustdesk-console:
-    image: databk/rustdesk-console:latest
+    image: ${CONSOLE_IMAGE_REGISTRY:-docker.io}/databk/rustdesk-console:latest
     restart: unless-stopped
     environment:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
@@ -25,14 +25,16 @@ services:
 
     volumes:
       - ./data:/data
-      - ./updater-ipc:/run/rustdesk-console-updater:ro
-      - ./updater-maintenance:/var/lib/rustdesk-console-maintenance:ro
+      # Read-only IPC and maintenance fence volumes used when the optional
+      # `updater` profile is enabled. The API container never mounts docker.sock.
+      - updater-ipc:/run/rustdesk-console-updater:ro
+      - updater-maintenance:/var/lib/rustdesk-console-maintenance:ro
     networks:
       - default
       - rustdesk
 
   rustdesk-console-web:
-    image: databk/rustdesk-console-web:latest
+    image: ${CONSOLE_IMAGE_REGISTRY:-docker.io}/databk/rustdesk-console-web:latest
     ports:
       - '21114:80'
     environment:
@@ -41,22 +43,32 @@ services:
       - rustdesk-console
     restart: unless-stopped
 
+  # Optional dedicated WebUI system updater (disabled by default). Enable with
+  # COMPOSE_PROFILES=updater (or `COMPOSE_PROFILES=server,updater` /
+  # `docker compose --profile updater up -d`). Because this container mounts
+  # /var/run/docker.sock, it holds host container management privileges; keep
+  # it disabled if you prefer manual `docker compose pull && up -d` updates.
   updater:
-    image: databk/rustdesk-console:latest
+    image: ${CONSOLE_IMAGE_REGISTRY:-docker.io}/databk/rustdesk-console:latest
+    profiles: [updater]
     restart: unless-stopped
-    command: ['node', '/app/deployment/compose-bootstrap.mjs']
+    command: ['--system-update-mode=docker-daemon']
     environment:
       SYSTEM_UPDATE_ROLE: updater
-      SYSTEM_UPDATE_INSTALLATION: ${CONSOLE_INSTALL_DIR:?Set absolute host project path in .env}/updater-state/installation.json
-      SYSTEM_UPDATE_SOCKET: ${CONSOLE_INSTALL_DIR:?Set absolute host project path in .env}/updater-ipc/control.sock
-      SYSTEM_UPDATE_MAINTENANCE_FILE: ${CONSOLE_INSTALL_DIR:?Set absolute host project path in .env}/updater-maintenance/maintenance.json
-      SYSTEM_UPDATE_COMPOSE_ROOT: ${CONSOLE_INSTALL_DIR:?Set absolute host project path in .env}
+      SYSTEM_UPDATE_STATE_DIR: /var/lib/rustdesk-console-updater/state
+      SYSTEM_UPDATE_IPC_DIR: /run/rustdesk-console-updater
+      SYSTEM_UPDATE_MAINTENANCE_FILE: /var/lib/rustdesk-console-maintenance/maintenance.json
       SYSTEM_UPDATE_SOCKET_GID: 1000
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      SYSTEM_UPDATE_BACKUP_RETENTION: ${SYSTEM_UPDATE_BACKUP_RETENTION:-3}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - .:/install
-      - ${CONSOLE_INSTALL_DIR:?Set absolute host project path in .env}:${CONSOLE_INSTALL_DIR:?Set absolute host project path in .env}
+      - ./data:/data
+      - updater-state:/var/lib/rustdesk-console-updater
+      - updater-ipc:/run/rustdesk-console-updater
+      - updater-maintenance:/var/lib/rustdesk-console-maintenance
     healthcheck:
       disable: true
 
@@ -113,3 +125,8 @@ services:
 
 networks:
   rustdesk: {}
+
+volumes:
+  updater-state: {}
+  updater-ipc: {}
+  updater-maintenance: {}

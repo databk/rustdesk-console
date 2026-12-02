@@ -65,6 +65,8 @@ export interface Capabilities {
   database: DatabaseKind | null;
   current: { backend: string; web: string } | null;
   blockers: Blocker[];
+  /** Optional non-blocking informational notices (e.g. legacy 3-container compatibility mode). */
+  notices?: Blocker[];
   activeJobId: string | null;
 }
 export interface UpdatePlan {
@@ -144,19 +146,65 @@ export interface Installation {
   webHealthUrl: string;
   current: Record<Component, InstalledComponent>;
   database: DatabaseConfig;
-  compose?: {
-    projectName: string;
-    projectDirectory: string;
-    files: string[];
-    overrideFile: string;
-    /** 原始 compose/environment 文件哈希，部署漂移即阻断。 */
-    configFiles: Record<string, string>;
-    configDigest: string;
-    services: { backend: string; web: string; updater: string };
-    /** 主机真实路径到执行器内同一绝对路径的绑定；不能使用 /install 冒充 source。 */
-    workerMounts: { source: string; target: string; readOnly: boolean }[];
-    workerNetwork: string;
-    workerImage: string;
+  docker?: {
+    socketPath: string;
+    backendId: string;
+    backendName: string;
+    backendImage: string;
+    backendImageId?: string;
+    backendUsesLatest?: boolean;
+    backendNetworks?: Record<
+      string,
+      {
+        IPAMConfig?: Record<string, unknown> | null;
+        Links?: string[] | null;
+        Aliases?: string[] | null;
+        DriverOpts?: Record<string, string> | null;
+        MacAddress?: string;
+        GwPriority?: number;
+      }
+    >;
+    webId: string;
+    webName: string;
+    webImage: string;
+    webImageId?: string;
+    webUsesLatest?: boolean;
+    webNetworks?: Record<
+      string,
+      {
+        IPAMConfig?: Record<string, unknown> | null;
+        Links?: string[] | null;
+        Aliases?: string[] | null;
+        DriverOpts?: Record<string, string> | null;
+        MacAddress?: string;
+        GwPriority?: number;
+      }
+    >;
+    /** Dedicated `updater` container identity (optional `updater` profile or legacy 1.12 Compose layout). */
+    updaterId?: string;
+    updaterName?: string;
+    updaterImage?: string;
+    updaterImageId?: string;
+    updaterUsesLatest?: boolean;
+    updaterNetworks?: Record<
+      string,
+      {
+        IPAMConfig?: Record<string, unknown> | null;
+        Links?: string[] | null;
+        Aliases?: string[] | null;
+        DriverOpts?: Record<string, string> | null;
+        MacAddress?: string;
+        GwPriority?: number;
+      }
+    >;
+    /** True when running from a legacy 1.12 CONSOLE_INSTALL_DIR Compose root layout. */
+    legacyComposeRoot?: boolean;
+    overrideFile?: string;
+    composeServices?: {
+      backend: string;
+      web: string;
+      updater: string;
+    };
   };
   linux?: {
     /** 安装时登记环境/凭据文件摘要，内容只在本地读取且不进入 API。 */

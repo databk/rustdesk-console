@@ -25,6 +25,8 @@ updater-state
 installation.json
 *.pem
 *.key
+.tmp
+.temp
 .trellis
 .agents
 .codex

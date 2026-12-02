@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 const repository = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const nativeServices = ['hbbs', 'hbbr'];
-const consoleServices = ['rustdesk-console', 'rustdesk-console-web', 'updater'];
+const consoleServices = ['rustdesk-console', 'rustdesk-console-web'];
 
 async function fixture(t) {
   const root = await fs.mkdtemp(join(tmpdir(), 'console-server-profile-'));
@@ -37,7 +37,6 @@ async function fixture(t) {
     [
       'JWT_SECRET=isolated-server-profile-test',
       'ADMIN_PASSWORD=isolated-server-profile-test',
-      `CONSOLE_INSTALL_DIR=${root.replaceAll('\\', '/')}`,
       `SERVER_MANAGEMENT_TOKEN=${token}`,
       'RUSTDESK_RELAY_ADDRESS=hbbr:21117',
       '',

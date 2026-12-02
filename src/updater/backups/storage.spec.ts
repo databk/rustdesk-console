@@ -170,4 +170,34 @@ describe('private backup snapshot and business files', () => {
       sqlite.restore({ ...context, servicesStopped: false }, saved),
     ).rejects.toMatchObject({ code: 'BACKUP_MAINTENANCE_REQUIRED' });
   });
+
+  it('skips excluded management entries when restoring a pre-exclusion snapshot while preserving live management data', async () => {
+    await fs.mkdir(join(context.dataDir, 'management'), { recursive: true });
+    await fs.writeFile(
+      join(context.dataDir, 'management', 'state.json'),
+      'live-management',
+    );
+    // `snapshot()` uses unfiltered `scanFiles`, mimicking a snapshot taken
+    // before `management` was added to `contextExcluded`.
+    const saved = await snapshot();
+    await fs.writeFile(join(context.dataDir, 'avatars', 'a.png'), 'after');
+    await fs.writeFile(
+      join(context.dataDir, 'management', 'state.json'),
+      'live-management-updated',
+    );
+
+    const manifest = await readSnapshot(context, saved);
+    expect(manifest.files.some((f) => f.path === 'management')).toBe(true);
+    await restoreFiles(context, saved, manifest);
+
+    expect(
+      await fs.readFile(join(context.dataDir, 'avatars', 'a.png'), 'utf8'),
+    ).toBe('before');
+    expect(
+      await fs.readFile(
+        join(context.dataDir, 'management', 'state.json'),
+        'utf8',
+      ),
+    ).toBe('live-management-updated');
+  });
 });

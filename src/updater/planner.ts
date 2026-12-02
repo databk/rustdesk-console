@@ -50,6 +50,17 @@ export class Planner {
         code: 'JOB_ACTIVE',
         message: 'An update or recovery is already active.',
       });
+    const notices: Blocker[] = [];
+    if (
+      this.installation.docker?.legacyComposeRoot ||
+      this.installation.docker?.overrideFile
+    ) {
+      notices.push({
+        code: 'LEGACY_UPDATER_CONTAINER',
+        message:
+          'This installation is running in legacy 1.12 Compose compatibility mode and continues to support one-click updates. You can optionally switch to the zero-config updater profile without CONSOLE_INSTALL_DIR or docker-compose.override.yml.',
+      });
+    }
     return {
       protocolVersion: 1,
       installationId: this.installation.installationId,
@@ -62,6 +73,7 @@ export class Planner {
         web: this.installation.current.web.version,
       },
       blockers,
+      ...(notices.length > 0 ? { notices } : {}),
       activeJobId: current && !terminal(current) ? current.view.jobId : null,
     };
   }
@@ -82,7 +94,16 @@ export class Planner {
       }
       try {
         const manifest = result.value;
-        if (compareVersions(manifest.version, targets[component].version) > 0)
+        const cmp = compareVersions(
+          manifest.version,
+          targets[component].version,
+        );
+        if (
+          cmp > 0 ||
+          (cmp === 0 &&
+            targets[component].manifest.releaseId <= 0 &&
+            manifest.sourceCommit === targets[component].sourceCommit)
+        )
           targets[component] = {
             version: manifest.version,
             sourceCommit: manifest.sourceCommit,
@@ -95,6 +116,12 @@ export class Planner {
                 : 'archive',
             ),
           };
+        else if (targets[component].manifest.releaseId <= 0)
+          blockers.push({
+            code: 'INSTALLATION_VERSION_UNSUPPORTED',
+            message:
+              'The installed component version could not be matched to an official release.',
+          });
       } catch (error: unknown) {
         blockers.push(safeError(error).blocker());
       }

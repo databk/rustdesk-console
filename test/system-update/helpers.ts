@@ -91,32 +91,16 @@ export async function testHarness() {
       web: testRelease('web', '1.0.0'),
     },
     database: { kind: 'sqlite', path: join(root, 'data', 'console.db') },
-    compose: {
-      projectName: 'rustdesk-console',
-      projectDirectory: root,
-      files: [
-        join(root, 'docker-compose.yml'),
-        join(root, 'docker-compose.override.yml'),
-      ],
-      overrideFile: join(root, 'docker-compose.override.yml'),
-      configFiles: {
-        [join(root, 'docker-compose.yml')]: 'a'.repeat(64),
-      },
-      configDigest: 'b'.repeat(64),
-      services: {
-        backend: 'rustdesk-console',
-        web: 'rustdesk-console-web',
-        updater: 'rustdesk-console-updater',
-      },
-      workerMounts: [
-        {
-          source: join(root, 'data'),
-          target: join(root, 'data'),
-          readOnly: false,
-        },
-      ],
-      workerNetwork: 'rustdesk-console_default',
-      workerImage: 'ghcr.io/databk/rustdesk-console@sha256:' + '1'.repeat(64),
+    docker: {
+      socketPath: '/var/run/docker.sock',
+      backendId: '1'.repeat(64),
+      backendName: 'rustdesk-console',
+      backendImage: 'databk/rustdesk-console:1.0.0',
+      backendImageId: 'sha256:' + '1'.repeat(64),
+      webId: '2'.repeat(64),
+      webName: 'rustdesk-console-web',
+      webImage: 'databk/rustdesk-console-web:1.0.0',
+      webImageId: 'sha256:' + '2'.repeat(64),
     },
   };
   const events: string[] = [];
