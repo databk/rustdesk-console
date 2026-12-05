@@ -27,6 +27,16 @@ export class EmailService {
   constructor(private readonly smtpSettingsService: SmtpSettingsService) {}
 
   /**
+   * Whether verification-code email can be sent right now.
+   * Used to decide if the email second factor is available before login,
+   * instead of letting the user choose it and fail on the send step.
+   */
+  async isEnabled(): Promise<boolean> {
+    const config = await this.smtpSettingsService.getActiveConfig();
+    return !!config?.enabled;
+  }
+
+  /**
    * Send verification code email
    */
   async sendVerificationCode(email: string, code: string): Promise<boolean> {

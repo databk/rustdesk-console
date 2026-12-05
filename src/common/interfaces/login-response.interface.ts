@@ -1,4 +1,5 @@
 import { UserInfo } from '../../modules/user/entities/user.entity';
+import type { TfaMethod } from '../../modules/auth/auth.constants';
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/types';
 
 /**
@@ -17,6 +18,11 @@ export interface LoginResponse {
   secret?: string;
   /** Passkey authentication options, returned only when Passkey verification is required, for the browser to call navigator.credentials.get() */
   passkey_options?: PublicKeyCredentialRequestOptionsJSON;
+  /**
+   * Available two-factor methods in the user's preferred order.
+   * Returned to browsers only; the native client receives a single method it supports.
+   */
+  tfa_methods?: TfaMethod[];
   /** User info */
   user?: {
     /** Stable database identifier */

@@ -34,7 +34,7 @@ import { AuthTokenService } from './auth-token.service';
 import { AuthDeviceService } from './auth-device.service';
 import { LoginSessionService } from './login-session.service';
 import { AuthUserHelper } from './auth-user.helper';
-import { AuthResponseHelper, UserPayload } from './auth-response.helper';
+import { AuthResponseHelper } from './auth-response.helper';
 import { AuthLoginHelper, LoginContext } from './auth-login.helper';
 
 @Injectable()
@@ -308,6 +308,18 @@ export class AuthPasskeyService {
       throw new UnauthorizedException({ error: 'User does not exist' });
     }
 
+    // An administrator-required email step must not be bypassed by completing
+    // a pending Passkey two-factor challenge.
+    if (
+      session.method === 'passkey_tfa' &&
+      user.getUserInfo().email_verification
+    ) {
+      throw new UnauthorizedException({
+        error:
+          'Email verification is required for this account, please log in again',
+      });
+    }
+
     if (user.status === UserStatus.DISABLED) {
       throw new UnauthorizedException({ error: 'Account has been disabled' });
     }
@@ -369,17 +381,16 @@ export class AuthPasskeyService {
   // ==================== Two-factor authentication ====================
 
   /**
-   * Initiate Passkey two-factor authentication
-   * Called after password verification succeeds; generates authentication options and returns them to the client
+   * Build Passkey authentication options for two-factor authentication.
+   * The caller owns the login session so a single session can also be used
+   * for TOTP when the user prefers or switches to it.
    *
    * @param user User who has passed password verification
-   * @param buildUserPayload Callback that builds the user info payload
-   * @returns Login response containing the session identifier and authentication options
+   * @returns Authentication options for the browser to call navigator.credentials.get()
    */
-  async initiatePasskeyTfa(
+  async buildPasskeyTfaOptions(
     user: User,
-    buildUserPayload: (user: User) => UserPayload,
-  ): Promise<LoginResponse> {
+  ): Promise<PublicKeyCredentialRequestOptionsJSON> {
     const config = await this.configService.getConfig();
     if (!config.enabled) {
       throw new BadRequestException({
@@ -398,7 +409,7 @@ export class AuthPasskeyService {
       });
     }
 
-    const options = await generateAuthenticationOptions({
+    return generateAuthenticationOptions({
       rpID: config.rpId,
       allowCredentials: credentials.map((cred) => ({
         id: cred.credentialId,
@@ -408,24 +419,6 @@ export class AuthPasskeyService {
       })),
       userVerification: 'preferred',
     });
-
-    const session = await this.loginSessionService.createSession({
-      userGuid: user.guid,
-      method: 'passkey_tfa',
-      code: options.challenge,
-      deleteExisting: true,
-    });
-
-    this.logger.log(
-      `User ${user.username} login requires Passkey two-factor authentication`,
-    );
-
-    return {
-      type: 'passkey_check',
-      secret: session.guid,
-      passkey_options: options,
-      user: buildUserPayload(user),
-    };
   }
 
   // ==================== Credential management ====================

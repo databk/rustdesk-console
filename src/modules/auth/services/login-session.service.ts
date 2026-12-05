@@ -140,4 +140,13 @@ export class LoginSessionService {
   async revokeUserSessions(userGuid: string): Promise<void> {
     await this.deleteUserUnusedSessions(userGuid);
   }
+
+  /**
+   * Delete a single session by GUID.
+   * Used to roll back a newly created challenge when the parent session
+   * could not be claimed (for example after a password-reset revocation).
+   */
+  async deleteSession(guid: string): Promise<void> {
+    await this.loginSessionRepository.delete({ guid });
+  }
 }

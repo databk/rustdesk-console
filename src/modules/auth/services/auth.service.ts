@@ -24,7 +24,7 @@ import { JwtPayload } from '../../../common/services/token.service';
 import { AuthTfaService } from './auth-tfa.service';
 import { AuthEmailService } from './auth-email.service';
 import { AuthDeviceService } from './auth-device.service';
-import { AuthPasskeyService } from './auth-passkey.service';
+import { AuthMfaService } from './auth-mfa.service';
 import { LdapService } from '../../ldap/ldap.service';
 import { UserGroupService } from '../../user-group/user-group.service';
 import { AuthUserHelper } from './auth-user.helper';
@@ -54,7 +54,7 @@ export class AuthService {
     private readonly tfaService: AuthTfaService,
     private readonly emailAuthService: AuthEmailService,
     private readonly deviceService: AuthDeviceService,
-    private readonly passkeyService: AuthPasskeyService,
+    private readonly mfaService: AuthMfaService,
     private readonly ldapService: LdapService,
     private readonly userGroupService: UserGroupService,
     private readonly authUserHelper: AuthUserHelper,
@@ -163,7 +163,7 @@ export class AuthService {
 
     const context = this.createLoginContext(loginDto);
 
-    if (session.method === 'tfa') {
+    if (session.method === 'tfa' || session.method === 'passkey_tfa') {
       return this.tfaService.handleTfaLogin(loginDto, context);
     }
     return this.emailAuthService.handleEmailCodeLogin(loginDto, context);
@@ -313,23 +313,12 @@ export class AuthService {
     const buildPayload = (u: User) =>
       this.authResponseHelper.buildUserPayload(u);
 
-    if (userInfo?.email_verification && user.email) {
-      return this.emailAuthService.initiateEmailVerification(
-        user,
-        buildPayload,
-      );
+    const requirement = await this.mfaService.getRequirement(user, deviceInfo);
+    if (requirement) {
+      return this.mfaService.initiate(user, requirement);
     }
 
-    if (userInfo?.other?.passkey_tfa_enabled) {
-      const hasPasskey = await this.passkeyService.hasCredentials(user.guid);
-      if (hasPasskey) {
-        return this.passkeyService.initiatePasskeyTfa(user, buildPayload);
-      }
-    }
-
-    if (user.tfaSecret) {
-      return this.tfaService.initiateTfaLogin(user, buildPayload);
-    } else if (userInfo?.other?.tfa_enforce) {
+    if (userInfo?.other?.tfa_enforce) {
       return {
         type: 'enforce_tfa',
         user: buildPayload(user),

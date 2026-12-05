@@ -47,6 +47,7 @@ export class AuthEmailService {
   async initiateEmailVerification(
     user: User,
     buildUserPayload: (user: User) => UserPayload,
+    options: { deleteExisting?: boolean } = {},
   ): Promise<LoginResponse> {
     if (!user.email) {
       throw new BadRequestException({
@@ -56,15 +57,8 @@ export class AuthEmailService {
 
     const code = Math.random().toString().slice(-6);
 
-    const session = await this.loginSessionService.createSession({
-      userGuid: user.guid,
-      method: 'email',
-      email: user.email,
-      code,
-      expiryMinutes: EMAIL_VERIFICATION_CODE_EXPIRY_MINUTES,
-      deleteExisting: true,
-    });
-
+    // Send the code before creating (and possibly replacing) the login
+    // session, so a failed delivery does not invalidate a pending login.
     const sent = await this.emailService.sendVerificationCode(user.email, code);
     if (!sent) {
       throw new BadRequestException({
@@ -72,6 +66,15 @@ export class AuthEmailService {
           'Failed to send the verification code email, please try again later',
       });
     }
+
+    const session = await this.loginSessionService.createSession({
+      userGuid: user.guid,
+      method: 'email',
+      email: user.email,
+      code,
+      expiryMinutes: EMAIL_VERIFICATION_CODE_EXPIRY_MINUTES,
+      deleteExisting: options.deleteExisting ?? true,
+    });
 
     this.logger.log(
       `User ${user.username} login requires email verification; verification code sent to ${user.email}`,
