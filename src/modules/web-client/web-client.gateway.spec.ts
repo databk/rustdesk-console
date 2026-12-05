@@ -113,6 +113,8 @@ describe('Web client gateway real WebSocket integration', () => {
   let configuration: WebClientService;
   let activeSettings: {
     enabled: boolean;
+    webrtcEnabled?: boolean;
+    iceServers?: string;
     allowedOrigin?: string;
     serverPublicKey?: string;
     idServerUrl?: string;
@@ -774,5 +776,259 @@ describe('Web client gateway real WebSocket integration', () => {
     badFrame.send(JSON.stringify({ probe: 12345 }));
     expect(await badEnd).toBe(1008);
     expect(idConnections + relayConnections).toBe(0);
+  });
+
+  it('enforces webrtcEnabled policy on SDP/ICE signaling, retains grant when P2P wins over relay, and revokes via checkActive when disabled', async () => {
+    const sdpPunch = text(
+      8,
+      Buffer.concat([
+        text(1, TARGET),
+        integer(2, 2),
+        text(3, KEY),
+        integer(4, 0),
+        integer(8, 1),
+        text(6, '1.4.9'),
+        text(12, 'v=0\r\no=- 1 2 IN IP4 127.0.0.1'),
+      ]),
+    );
+    const browserIce = text(
+      29,
+      text(4, 'candidate:1 1 UDP 1 192.0.2.1 50000 typ host'),
+    );
+    const upstreamIce = text(
+      29,
+      text(4, 'candidate:2 1 UDP 1 198.51.100.2 60000 typ srflx'),
+    );
+
+    // 1. With webrtcEnabled=false (default), SDP offer is rejected (1008) before opening upstream.
+    const disabledGrant = await sessions.create(ACTOR, TARGET);
+    const blockedWs = await authenticate(disabledGrant.tickets.rendezvous);
+    const blockedEnd = closed(blockedWs);
+    blockedWs.send(sdpPunch, { binary: true });
+    expect(await blockedEnd).toBe(1008);
+    expect(idConnections).toBe(0);
+
+    // 2. Enable WebRTC and configure upstream to reply with webrtc_sdp_answer + echo ICE.
+    activeSettings = { ...activeSettings, webrtcEnabled: true };
+    await configuration.refresh();
+    idReply = text(
+      19,
+      Buffer.concat([
+        text(2, uuid),
+        text(3, 'untrusted-advertisement.invalid:21117'),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.2'),
+        text(12, 'v=0\r\na=setup:active'),
+      ]),
+    );
+    idServer.removeAllListeners('connection');
+    idServer.on('connection', (socket) => {
+      idConnections++;
+      let first = true;
+      socket.on('message', (bytes) => {
+        idMessages.push(Buffer.from(bytes as Buffer));
+        if (first) {
+          first = false;
+          socket.send(idReply, { binary: true });
+        } else {
+          socket.send(upstreamIce, { binary: true });
+        }
+      });
+    });
+
+    const grant = await sessions.create(ACTOR, TARGET);
+    const rdvWs = await authenticate(grant.tickets.rendezvous);
+    rdvWs.send(sdpPunch, { binary: true });
+    const answerFrame = await received(rdvWs);
+    expect(answerFrame.bytes.equals(idReply)).toBe(true);
+
+    // Bidirectional trickle ICE passes through rendezvous in 'ice' stage.
+    rdvWs.send(browserIce, { binary: true });
+    const echoedIce = await received(rdvWs);
+    expect(echoedIce.bytes.equals(upstreamIce)).toBe(true);
+
+    // Parallel relay leg opens, then browser notifies Console that P2P won BEFORE closing relay WS.
+    const relayWs = await authenticate(grant.tickets.relay);
+    relayWs.send(requestRelay(uuid), { binary: true });
+    expect((await received(relayWs)).bytes).toEqual(
+      Buffer.from([0xde, 0xad, 0x00, 0xff]),
+    );
+    await expect(
+      sessions.markWebRtcOpen(ACTOR, grant.sessionGuid),
+    ).resolves.toEqual({ active: true });
+    expect(sessions.isWebRtcActive(grant.sessionGuid)).toBe(true);
+
+    // Closing losing relay WS and finished rendezvous WS retains active P2P grant.
+    const relayClosed = closed(relayWs);
+    const rdvClosed = closed(rdvWs);
+    relayWs.close();
+    rdvWs.close();
+    await Promise.all([relayClosed, rdvClosed]);
+    await new Promise((r) => setTimeout(r, 30));
+
+    await expect(
+      sessions.checkActive(ACTOR, grant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+
+    // Non-ICE packet during 'ice' stage on a new WebRTC session is still rejected with 1008.
+    const uuid2 = randomUUID();
+    idReply = text(
+      19,
+      Buffer.concat([
+        text(2, uuid2),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.2'),
+        text(12, 'v=0\r\na=setup:active'),
+      ]),
+    );
+    const badIceGrant = await sessions.create(ACTOR, TARGET);
+    const badRdv = await authenticate(badIceGrant.tickets.rendezvous);
+    badRdv.send(sdpPunch, { binary: true });
+    await received(badRdv);
+    const badRdvClosed = closed(badRdv);
+    badRdv.send(punch('999999999'), { binary: true });
+    expect(await badRdvClosed).toBe(1008);
+
+    // Disabling WebRTC globally revokes active P2P session on next checkActive!
+    activeSettings = { ...activeSettings, webrtcEnabled: false };
+    await configuration.refresh();
+    await expect(
+      sessions.checkActive(ACTOR, grant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // 3. Live webrtcEnabled: true -> false toggle cuts off in-flight ICE signaling immediately.
+    activeSettings = { ...activeSettings, webrtcEnabled: true };
+    await configuration.refresh();
+    const uuid3 = randomUUID();
+    idReply = text(
+      19,
+      Buffer.concat([
+        text(2, uuid3),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.2'),
+        text(12, 'v=0\r\na=setup:active'),
+      ]),
+    );
+    const liveToggleGrant = await sessions.create(ACTOR, TARGET);
+    const liveRdv = await authenticate(liveToggleGrant.tickets.rendezvous);
+    liveRdv.send(sdpPunch, { binary: true });
+    await received(liveRdv);
+    activeSettings = { ...activeSettings, webrtcEnabled: false };
+    await configuration.refresh();
+    const liveRdvClosed = closed(liveRdv);
+    liveRdv.send(browserIce, { binary: true });
+    expect(await liveRdvClosed).toBe(4403);
+
+    // 4. Early upstream relay close DURING WebRTC signaling race (before markWebRtcOpen)
+    //    must only retire the relay branch so P2P takeover still succeeds!
+    activeSettings = { ...activeSettings, webrtcEnabled: true };
+    await configuration.refresh();
+    const uuid4 = randomUUID();
+    idReply = text(
+      19,
+      Buffer.concat([
+        text(2, uuid4),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.2'),
+        text(12, 'v=0\r\na=setup:active'),
+      ]),
+    );
+    const raceGrant = await sessions.create(ACTOR, TARGET);
+    const raceRdv = await authenticate(raceGrant.tickets.rendezvous);
+    raceRdv.send(sdpPunch, { binary: true });
+    await received(raceRdv);
+    const raceRelay = await authenticate(raceGrant.tickets.relay);
+    raceRelay.send(requestRelay(uuid4), { binary: true });
+    await received(raceRelay);
+    // Simulate upstream hbbr closing BEFORE P2P calls markWebRtcOpen.
+    const raceRelayEnd = closed(raceRelay);
+    for (const upstreamSock of relayServer.clients) {
+      upstreamSock.close();
+    }
+    await raceRelayEnd;
+    await new Promise((r) => setTimeout(r, 30));
+    // Grant must survive so the competing P2P branch can still take over.
+    await expect(
+      sessions.markWebRtcOpen(ACTOR, raceGrant.sessionGuid),
+    ).resolves.toEqual({ active: true });
+    await expect(
+      sessions.checkActive(ACTOR, raceGrant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+    raceRdv.close();
+
+    // 5. Abrupt relay teardown AFTER WebRTC takeover keeps the live P2P grant alive.
+    const uuid5 = randomUUID();
+    idReply = text(
+      19,
+      Buffer.concat([
+        text(2, uuid5),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.2'),
+        text(12, 'v=0\r\na=setup:active'),
+      ]),
+    );
+    const p2pGrant = await sessions.create(ACTOR, TARGET);
+    const p2pRdv = await authenticate(p2pGrant.tickets.rendezvous);
+    p2pRdv.send(sdpPunch, { binary: true });
+    await received(p2pRdv);
+    const p2pRelay = await authenticate(p2pGrant.tickets.relay);
+    p2pRelay.send(requestRelay(uuid5), { binary: true });
+    await received(p2pRelay);
+    await sessions.markWebRtcOpen(ACTOR, p2pGrant.sessionGuid);
+    const p2pRelayEnd = closed(p2pRelay);
+    p2pRelay.terminate();
+    await p2pRelayEnd;
+    await new Promise((r) => setTimeout(r, 30));
+    await expect(
+      sessions.checkActive(ACTOR, p2pGrant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+    p2pRdv.close();
+
+    // 6. Upstream IceCandidate arriving BEFORE RelayResponse must be validated
+    //    and forwarded instead of terminating the rendezvous handshake.
+    const uuid6 = randomUUID();
+    const preIce = text(
+      29,
+      Buffer.concat([
+        text(3, 'sha-256 pre-reply-key'),
+        text(
+          4,
+          '{"candidate":"candidate:early 1 udp 1 10.0.0.2 5000 typ host"}',
+        ),
+      ]),
+    );
+    const lateReply = text(
+      19,
+      Buffer.concat([
+        text(2, uuid6),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.3'),
+        text(12, 'webrtc://answer'),
+      ]),
+    );
+    idReply = preIce;
+    idServer.once('connection', (socket: WebSocket) => {
+      socket.once('message', () => {
+        socket.send(lateReply, { binary: true });
+      });
+    });
+    const preGrant = await sessions.create(ACTOR, TARGET);
+    const preRdv = await authenticate(preGrant.tickets.rendezvous);
+    const receivedFrames: Buffer[] = [];
+    const twoFrames = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timeout')), 2000);
+      preRdv.on('message', (data) => {
+        receivedFrames.push(Buffer.from(data as Buffer));
+        if (receivedFrames.length === 2) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+    });
+    preRdv.send(sdpPunch, { binary: true });
+    await twoFrames;
+    expect(receivedFrames[0]).toEqual(preIce);
+    expect(receivedFrames[1]).toEqual(lateReply);
+    preRdv.close();
   });
 });

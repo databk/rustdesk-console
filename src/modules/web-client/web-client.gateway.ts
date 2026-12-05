@@ -1,8 +1,10 @@
 import {
+  ForbiddenException,
   Injectable,
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { createHash, randomBytes } from 'node:crypto';
@@ -20,7 +22,9 @@ import { ServerManagementService } from '../server-management/server-management.
 import { WebSocket, WebSocketServer } from 'ws';
 import type { RawData } from 'ws';
 import {
+  isIceCandidateEnvelope,
   readRendezvousReply,
+  validateIceCandidate,
   validatePunchHoleRequest,
   validateRequestRelay,
 } from './web-client-protocol';
@@ -34,6 +38,8 @@ export const WEB_CLIENT_GATEWAY_LIMITS = {
   authenticationBytes: 4096,
   authenticationMs: 5000,
   handshakeMs: 12000,
+  iceMs: 20_000,
+  iceCandidates: 128,
   unauthenticatedSockets: 16,
   sockets: 512,
   probeTickets: 16,
@@ -58,6 +64,7 @@ type Stage =
   | 'request'
   | 'opening'
   | 'reply'
+  | 'ice'
   | 'opaque';
 interface Channel {
   browser: WebSocket;
@@ -69,8 +76,11 @@ interface Channel {
   claim?: GatewayClaim;
   stage: Stage;
   stopped: boolean;
+  stopReason?: string;
   replied: boolean;
   refused: boolean;
+  webrtcOfferSent: boolean;
+  iceForwarded: number;
   timer?: ReturnType<typeof setTimeout>;
   detach?: () => void;
 }
@@ -264,6 +274,8 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
       stopped: false,
       replied: false,
       refused: false,
+      webrtcOfferSent: false,
+      iceForwarded: 0,
     };
     this.channels.add(channel);
     this.unauthenticated.add(channel);
@@ -271,17 +283,17 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
     browser.on('message', (data, binary) => {
       this.receive(channel, asBuffer(data), binary);
     });
-    browser.on('error', (error: unknown) =>
+    browser.on('error', (error: unknown) => {
+      const reason = messageTooLarge(error) ? 'overloaded' : 'protocol_error';
       this.stop(
         channel,
-        messageTooLarge(error) ? 'overloaded' : 'protocol_error',
-      ),
-    );
+        reason,
+        false,
+        this.shouldRetainGrantOnClose(channel, reason),
+      );
+    });
     browser.on('close', () => {
-      const handoff =
-        channel.claim?.phase === 'rendezvous' &&
-        channel.replied &&
-        !channel.refused;
+      const handoff = this.shouldRetainGrantOnClose(channel, 'client_closed');
       this.stop(channel, 'client_closed', false, handoff);
       this.channels.delete(channel);
       this.unauthenticated.delete(channel);
@@ -335,14 +347,38 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
     if (channel.stage === 'request') {
       try {
         const claim = channel.claim!;
-        if (claim.phase === 'rendezvous')
-          validatePunchHoleRequest(bytes, claim);
-        else validateRequestRelay(bytes, claim);
+        if (claim.phase === 'rendezvous') {
+          const { hasWebRtcOffer } = validatePunchHoleRequest(bytes, claim);
+          if (hasWebRtcOffer && !this.configuration.isWebRtcEnabled()) {
+            this.stop(channel, 'authorization_revoked');
+            return;
+          }
+          channel.webrtcOfferSent = hasWebRtcOffer;
+        } else {
+          validateRequestRelay(bytes, claim);
+        }
         channel.stage = 'opening';
         void this.openUpstream(channel, bytes);
       } catch {
         this.stop(channel, 'protocol_error');
       }
+    } else if (channel.stage === 'ice' && channel.upstream) {
+      if (!this.configuration.isWebRtcEnabled()) {
+        this.stop(channel, 'authorization_revoked');
+        return;
+      }
+      if (channel.iceForwarded >= WEB_CLIENT_GATEWAY_LIMITS.iceCandidates) {
+        this.stop(channel, 'overloaded', false, true);
+        return;
+      }
+      try {
+        validateIceCandidate(bytes, channel.claim!, 'browser');
+      } catch {
+        this.stop(channel, 'protocol_error');
+        return;
+      }
+      channel.iceForwarded += 1;
+      this.forward(channel, channel.upstream, bytes);
     } else if (channel.stage === 'opaque' && channel.upstream) {
       this.forward(channel, channel.upstream, bytes);
     } else {
@@ -356,7 +392,14 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
       const claim = await this.sessions.consumeTicket(ticket);
       channel.claim = claim;
       if (channel.stopped || this.destroyed) {
-        this.endGrant(claim.sessionGuid, 'client_closed');
+        const reason = channel.stopReason ?? 'client_closed';
+        if (!this.destroyed && this.shouldRetainGrantOnClose(channel, reason)) {
+          if (claim.phase === 'relay') {
+            this.sessions.markRelayClosed(claim.sessionGuid);
+          }
+        } else {
+          this.endGrant(claim.sessionGuid, reason);
+        }
         return;
       }
       channel.detach = this.sessions.attach(claim.sessionGuid, (reason) => {
@@ -366,7 +409,14 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
       channel.stage = 'request';
       this.arm(channel, WEB_CLIENT_GATEWAY_LIMITS.handshakeMs);
       channel.browser.send('{"ready":true}', (error) => {
-        if (error) this.stop(channel, 'client_closed');
+        if (error) {
+          this.stop(
+            channel,
+            'client_closed',
+            false,
+            this.shouldRetainGrantOnClose(channel, 'client_closed'),
+          );
+        }
       });
     } catch {
       this.stop(channel, 'authorization_revoked');
@@ -391,15 +441,20 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
       upstream.once('upgrade', (response) => {
         channel.upstreamSocket = response.socket;
       });
-      upstream.on('error', (error: unknown) =>
+      upstream.on('error', (error: unknown) => {
+        const reason = messageTooLarge(error) ? 'overloaded' : 'upstream_error';
         this.stop(
           channel,
-          messageTooLarge(error) ? 'overloaded' : 'upstream_error',
-        ),
-      );
+          reason,
+          false,
+          this.shouldRetainGrantOnClose(channel, reason),
+        );
+      });
       upstream.on('close', () => {
-        const handoff =
-          claim.phase === 'rendezvous' && channel.replied && !channel.refused;
+        const handoff = this.shouldRetainGrantOnClose(
+          channel,
+          'upstream_closed',
+        );
         this.stop(channel, 'upstream_closed', false, handoff);
       });
       upstream.on('message', (data, binary) => {
@@ -412,15 +467,35 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
       });
       if (channel.stopped || this.destroyed) return;
       if (claim.phase === 'relay') {
-        await this.sessions.markRelayOpen(claim.sessionGuid);
+        const opened = await this.sessions.markRelayOpen(claim.sessionGuid);
+        if (!opened) {
+          this.stop(
+            channel,
+            'client_closed',
+            false,
+            this.shouldRetainGrantOnClose(channel, 'client_closed'),
+          );
+          return;
+        }
         if (channel.stopped || this.destroyed) return;
         channel.stage = 'opaque';
         if (channel.timer) clearTimeout(channel.timer);
         channel.timer = undefined;
       } else channel.stage = 'reply';
       this.forward(channel, upstream, request);
-    } catch {
-      this.stop(channel, 'upstream_error');
+    } catch (error: unknown) {
+      const reason =
+        error instanceof UnauthorizedException
+          ? 'authentication_revoked'
+          : error instanceof ForbiddenException
+            ? 'authorization_revoked'
+            : 'upstream_error';
+      this.stop(
+        channel,
+        reason,
+        false,
+        this.shouldRetainGrantOnClose(channel, reason),
+      );
     }
   }
 
@@ -431,25 +506,87 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
   ): void {
     if (channel.stopped) return;
     if (!binary || bytes.length > WEB_CLIENT_GATEWAY_LIMITS.messageBytes) {
-      this.stop(channel, binary ? 'overloaded' : 'protocol_error');
+      const reason = binary ? 'overloaded' : 'protocol_error';
+      this.stop(
+        channel,
+        reason,
+        false,
+        this.shouldRetainGrantOnClose(channel, reason),
+      );
       return;
     }
     if (channel.stage === 'reply' && !channel.replied) {
+      if (channel.webrtcOfferSent && !this.configuration.isWebRtcEnabled()) {
+        this.stop(channel, 'authorization_revoked');
+        return;
+      }
+      const allowWebRtcAnswer = Boolean(
+        channel.claim?.webrtcEnabled &&
+        channel.webrtcOfferSent &&
+        this.configuration.isWebRtcEnabled(),
+      );
+      // RustDesk peers spawn their trickle ICE sender task before transmitting
+      // RelayResponse, so an upstream IceCandidate can legitimately arrive first.
+      if (allowWebRtcAnswer && isIceCandidateEnvelope(bytes)) {
+        if (channel.iceForwarded >= WEB_CLIENT_GATEWAY_LIMITS.iceCandidates) {
+          this.stop(channel, 'overloaded', false, true);
+          return;
+        }
+        try {
+          validateIceCandidate(bytes, channel.claim!, 'upstream');
+        } catch {
+          this.stop(channel, 'protocol_error');
+          return;
+        }
+        channel.iceForwarded += 1;
+        this.forward(channel, channel.browser, bytes);
+        return;
+      }
       try {
-        const reply = readRendezvousReply(bytes);
+        const reply = readRendezvousReply(bytes, allowWebRtcAnswer);
         if (!reply.refused)
           this.sessions.bindRelay(channel.claim!.sessionGuid, reply.relayUuid);
         channel.replied = true;
         channel.refused = reply.refused;
         if (channel.timer) clearTimeout(channel.timer);
         channel.timer = undefined;
+        if (!reply.refused && allowWebRtcAnswer && reply.hasWebRtcAnswer) {
+          this.sessions.markWebRtcSignaled(channel.claim!.sessionGuid);
+          channel.stage = 'ice';
+          // Bound the trickle ICE window; expiring signaling alone must not
+          // tear down an already handed-off relay or P2P grant.
+          this.arm(channel, WEB_CLIENT_GATEWAY_LIMITS.iceMs, true);
+        }
         this.forward(channel, channel.browser, bytes, reply.refused);
       } catch {
         this.stop(channel, 'protocol_error');
       }
+    } else if (channel.stage === 'ice') {
+      if (!this.configuration.isWebRtcEnabled()) {
+        this.stop(channel, 'authorization_revoked');
+        return;
+      }
+      if (channel.iceForwarded >= WEB_CLIENT_GATEWAY_LIMITS.iceCandidates) {
+        this.stop(channel, 'overloaded', false, true);
+        return;
+      }
+      try {
+        validateIceCandidate(bytes, channel.claim!, 'upstream');
+      } catch {
+        this.stop(channel, 'protocol_error');
+        return;
+      }
+      channel.iceForwarded += 1;
+      this.forward(channel, channel.browser, bytes);
     } else if (channel.stage === 'opaque') {
       this.forward(channel, channel.browser, bytes);
-    } else this.stop(channel, 'protocol_error');
+    } else
+      this.stop(
+        channel,
+        'protocol_error',
+        false,
+        this.shouldRetainGrantOnClose(channel, 'protocol_error'),
+      );
   }
 
   private forward(
@@ -458,26 +595,62 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
     bytes: Buffer,
     finish = false,
   ): void {
+    const retainOverload = finish
+      ? false
+      : this.shouldRetainGrantOnClose(channel, 'overloaded');
     if (
       destination.readyState !== WebSocket.OPEN ||
       destination.bufferedAmount + bytes.length >
         WEB_CLIENT_GATEWAY_LIMITS.bufferedBytes
     ) {
-      this.stop(channel, 'overloaded');
+      this.stop(channel, 'overloaded', false, retainOverload);
       return;
     }
     destination.send(bytes, { binary: true }, (error) => {
-      if (error) this.stop(channel, 'upstream_error');
-      else if (finish) this.stop(channel, 'upstream_closed');
+      if (error) {
+        const retainError = finish
+          ? false
+          : this.shouldRetainGrantOnClose(channel, 'upstream_error');
+        this.stop(channel, 'upstream_error', false, retainError);
+      } else if (finish) this.stop(channel, 'upstream_closed');
     });
   }
 
-  private arm(channel: Channel, milliseconds: number): void {
+  private shouldRetainGrantOnClose(channel: Channel, reason: string): boolean {
+    if (!channel.claim) return false;
+    // Authorization, authentication, protocol, or server shutdown closures
+    // always terminate the whole session grant across every transport branch.
+    if (
+      reason === 'authorization_revoked' ||
+      reason === 'authentication_revoked' ||
+      reason === 'protocol_error' ||
+      reason === 'expired' ||
+      reason === 'pending_expired' ||
+      reason === 'admin_disconnect' ||
+      reason === 'audit_unavailable' ||
+      reason === 'verification_timeout' ||
+      reason === 'application_shutdown'
+    ) {
+      return false;
+    }
+    if (channel.claim.phase === 'rendezvous') {
+      return channel.replied && !channel.refused;
+    }
+    return this.sessions.canSurviveRelayClose(channel.claim.sessionGuid);
+  }
+
+  private arm(
+    channel: Channel,
+    milliseconds: number,
+    retainGrant = false,
+  ): void {
     if (channel.timer) clearTimeout(channel.timer);
-    channel.timer = setTimeout(
-      () => this.stop(channel, 'handshake_timeout'),
-      milliseconds,
-    );
+    channel.timer = setTimeout(() => {
+      const reason = retainGrant ? 'client_closed' : 'handshake_timeout';
+      const retain =
+        retainGrant || this.shouldRetainGrantOnClose(channel, reason);
+      this.stop(channel, reason, false, retain);
+    }, milliseconds);
     channel.timer.unref();
   }
 
@@ -489,6 +662,7 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
   ): void {
     if (channel.stopped) return;
     channel.stopped = true;
+    channel.stopReason = reason;
     if (channel.timer) clearTimeout(channel.timer);
     channel.timer = undefined;
     channel.detach?.();
@@ -525,8 +699,13 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
         socket.once('close', () => clearTimeout(timer));
       }
     }
-    if (channel.claim && !retainGrant)
-      this.endGrant(channel.claim.sessionGuid, reason);
+    if (channel.claim) {
+      if (!retainGrant) {
+        this.endGrant(channel.claim.sessionGuid, reason);
+      } else if (channel.claim.phase === 'relay') {
+        this.sessions.markRelayClosed(channel.claim.sessionGuid);
+      }
+    }
   }
 
   private handleProbe(channel: Channel, token: string): void {

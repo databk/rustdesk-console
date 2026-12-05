@@ -93,6 +93,31 @@ export class WebClientController {
     return this.sessions.createFile(actor, guid);
   }
 
+  @Post('sessions/:guid/webrtc')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  markWebRtcOpen(
+    @CurrentUser() actor: WebClientActor,
+    @Param('guid', new ParseUUIDPipe()) guid: string,
+    @Body(new WebClientEmptyBodyPipe()) _body: unknown,
+  ) {
+    return this.sessions.markWebRtcOpen(actor, guid);
+  }
+
+  @Get('sessions/:guid/status')
+  // High per-IP flood cap so up to 256 NAT-shared sessions (4 req/min each)
+  // never collide; per-authenticated-session rate limits are enforced inside
+  // WebClientSessionService.checkActive().
+  @Throttle({ default: { ttl: 60_000, limit: 1500 } })
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('web_client.connect')
+  checkSessionStatus(
+    @CurrentUser() actor: WebClientActor,
+    @Param('guid', new ParseUUIDPipe()) guid: string,
+  ) {
+    return this.sessions.checkActive(actor, guid);
+  }
+
   @Post('sessions/:guid/events')
   @Throttle({ default: { ttl: 60_000, limit: 600 } })
   @Header('Cache-Control', 'no-store')

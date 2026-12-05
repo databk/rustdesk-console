@@ -1,5 +1,6 @@
 import {
   readRendezvousReply,
+  validateIceCandidate,
   validatePunchHoleRequest,
   validateRequestRelay,
 } from './web-client-protocol';
@@ -162,6 +163,7 @@ describe('Web client strict protocol binding', () => {
     expect(readRendezvousReply(reply)).toEqual({
       refused: false,
       relayUuid: binding.relayUuid,
+      hasWebRtcAnswer: false,
     });
     expect(() =>
       readRendezvousReply(
@@ -212,5 +214,130 @@ describe('Web client strict protocol binding', () => {
         ]),
       ),
     ).toThrow();
+  });
+
+  it('allows WebRTC SDP offer/answer and trickle ICE only when webrtcEnabled is true', () => {
+    const webrtcBinding = { ...binding, webrtcEnabled: true };
+    const offerPacket = text(
+      8,
+      Buffer.concat([punchBody, text(12, 'v=0\r\no=- 1 2 IN IP4 127.0.0.1')]),
+    );
+    expect(() => validatePunchHoleRequest(offerPacket, binding)).toThrow();
+    expect(validatePunchHoleRequest(offerPacket, webrtcBinding)).toEqual({
+      hasWebRtcOffer: true,
+    });
+    expect(validatePunchHoleRequest(text(8, punchBody), webrtcBinding)).toEqual(
+      {
+        hasWebRtcOffer: false,
+      },
+    );
+
+    const answerReply = text(
+      19,
+      Buffer.concat([
+        text(2, binding.relayUuid),
+        text(5, Buffer.alloc(100)),
+        text(7, '1.5.2'),
+        text(12, 'v=0\r\na=setup:active'),
+      ]),
+    );
+    expect(() => readRendezvousReply(answerReply, false)).toThrow();
+    expect(readRendezvousReply(answerReply, true)).toEqual({
+      refused: false,
+      relayUuid: binding.relayUuid,
+      hasWebRtcAnswer: true,
+    });
+
+    const browserIce = text(
+      29,
+      Buffer.concat([
+        text(1, binding.targetId),
+        text(3, 'sha-256 AA:BB:CC:DD'),
+        text(
+          4,
+          JSON.stringify({
+            candidate: 'candidate:1 1 UDP 2122252543 192.0.2.1 50000 typ host',
+            sdpMid: '0',
+            sdpMLineIndex: 0,
+          }),
+        ),
+      ]),
+    );
+    expect(() =>
+      validateIceCandidate(browserIce, binding, 'browser'),
+    ).toThrow();
+    expect(() =>
+      validateIceCandidate(browserIce, webrtcBinding, 'browser'),
+    ).not.toThrow();
+    expect(() =>
+      validateIceCandidate(
+        browserIce,
+        { ...webrtcBinding, kind: 'file' },
+        'browser',
+      ),
+    ).toThrow();
+    expect(() =>
+      validatePunchHoleRequest(
+        text(
+          8,
+          Buffer.concat([
+            punchBody,
+            integer(4, 1),
+            text(12, 'webrtc://eyJ0eXBlIjoib2ZmZXIiLCJzZHAiOiJ2PTBcclxuIn0='),
+          ]),
+        ),
+        { ...webrtcBinding, kind: 'file' },
+      ),
+    ).toThrow();
+    expect(() =>
+      validateIceCandidate(
+        text(
+          29,
+          Buffer.concat([
+            text(1, '999999999'),
+            text(3, 'sha-256 AA:BB:CC:DD'),
+            text(4, 'candidate:1 1 UDP 1 192.0.2.1 50000 typ host'),
+          ]),
+        ),
+        webrtcBinding,
+        'browser',
+      ),
+    ).toThrow();
+    expect(() =>
+      validateIceCandidate(
+        text(
+          29,
+          Buffer.concat([
+            text(1, binding.targetId),
+            text(3, 'x'.repeat(257)),
+            text(4, 'candidate:1 1 UDP 1 192.0.2.1 50000 typ host'),
+          ]),
+        ),
+        webrtcBinding,
+        'browser',
+      ),
+    ).toThrow();
+    expect(() =>
+      validateIceCandidate(
+        text(29, text(1, binding.targetId)),
+        webrtcBinding,
+        'browser',
+      ),
+    ).toThrow();
+    expect(() =>
+      validateIceCandidate(
+        text(
+          29,
+          Buffer.concat([
+            text(1, binding.targetId),
+            text(2, Buffer.from([1, 2, 3, 4])),
+            text(3, 'sha-256 AA:BB:CC:DD'),
+            text(4, 'candidate:2 1 UDP 1 198.51.100.2 60000 typ srflx'),
+          ]),
+        ),
+        webrtcBinding,
+        'upstream',
+      ),
+    ).not.toThrow();
   });
 });

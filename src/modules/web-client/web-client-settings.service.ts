@@ -10,10 +10,25 @@ import { Repository } from 'typeorm';
 import { SystemSetting } from '../settings/entities/system-setting.entity';
 import { GeneralSettingsService } from '../settings/services/general-settings.service';
 import { UpdateWebClientSettingsDto } from './dto/web-client-settings.dto';
+import {
+  type IceServerConfig,
+  type IceServersResolution,
+  MAX_ICE_SERVERS,
+  parseAndValidateIceServers,
+} from './web-client-ice.util';
+
+export {
+  type IceServerConfig,
+  type IceServersResolution,
+  MAX_ICE_SERVERS,
+  parseAndValidateIceServers,
+};
 
 /** Raw web client settings as stored in the database */
 export interface WebClientSettings {
   enabled: boolean;
+  webrtcEnabled?: boolean;
+  iceServers?: string;
   idServerUrl?: string;
   relayServerUrl?: string;
   serverPublicKey?: string;
@@ -38,11 +53,15 @@ export interface ValidatedWebClientConfig {
   serverPublicKey: string;
   allowedOrigins: string[];
   allowedOriginInherited: boolean;
+  webrtcEnabled: boolean;
+  iceServers: IceServerConfig[];
 }
 
 /** Web client settings projection returned by the settings API */
 export interface WebClientSettingsView {
   enabled: boolean;
+  webrtcEnabled: boolean;
+  iceServers: string;
   idServerUrl: string;
   relayServerUrl: string;
   serverPublicKey: string;
@@ -78,6 +97,8 @@ const FIELD_LABELS: Record<string, string> = {
   allowedOrigin: 'allowedOrigin',
   idUpstreamUrl: 'idUpstreamUrl',
   relayUpstreamUrl: 'relayUpstreamUrl',
+  iceServers: 'iceServers',
+  webrtcEnabled: 'webrtcEnabled',
 };
 
 const LOOPBACK_IPV4 =
@@ -296,6 +317,11 @@ export function resolveWebClientSettings(
     issues.push(makeIssue('allowedOrigin'));
   }
 
+  const iceResolution = parseAndValidateIceServers(settings.iceServers);
+  if (!iceResolution.valid) {
+    issues.push(makeIssue('iceServers'));
+  }
+
   if (issues.length > 0) {
     throw new InvalidWebClientSettingsError(issues);
   }
@@ -306,6 +332,8 @@ export function resolveWebClientSettings(
     serverPublicKey: serverPublicKey!,
     allowedOrigins: originResolution.origins,
     allowedOriginInherited: originResolution.inherited,
+    webrtcEnabled: Boolean(settings.webrtcEnabled),
+    iceServers: iceResolution.servers,
   };
 }
 
@@ -331,6 +359,8 @@ export class WebClientSettingsService {
   /** Web client setting keys */
   private readonly KEYS = {
     ENABLED: 'webClient.enabled',
+    WEBRTC_ENABLED: 'webClient.webrtcEnabled',
+    ICE_SERVERS: 'webClient.iceServers',
     ID_SERVER_URL: 'webClient.idServerUrl',
     RELAY_SERVER_URL: 'webClient.relayServerUrl',
     SERVER_PUBLIC_KEY: 'webClient.serverPublicKey',
@@ -412,6 +442,8 @@ export class WebClientSettingsService {
       normalizeAllowedOriginEntry(fallbackSiteFrontendUrl, true) ?? '';
     return {
       enabled: parsed.enabled,
+      webrtcEnabled: Boolean(parsed.webrtcEnabled),
+      iceServers: parsed.iceServers ?? '',
       idServerUrl: parsed.idUpstreamUrl || parsed.idServerUrl || '',
       relayServerUrl: parsed.relayUpstreamUrl || parsed.relayServerUrl || '',
       serverPublicKey: parsed.serverPublicKey ?? '',
@@ -477,6 +509,20 @@ export class WebClientSettingsService {
         dto.allowedOrigin,
         current.allowedOrigin,
       );
+      const nextIceServers = trimOptionalString(
+        'iceServers',
+        dto.iceServers,
+        current.iceServers,
+      );
+      if (
+        dto.webrtcEnabled !== undefined &&
+        typeof dto.webrtcEnabled !== 'boolean'
+      ) {
+        throw new BadRequestException({
+          message: 'Invalid web client configuration',
+          issues: [makeIssue('webrtcEnabled')],
+        });
+      }
 
       // When updating the unified idServerUrl/relayServerUrl without explicitly
       // supplying legacy upstream overrides, clear any stale legacy override so
@@ -499,6 +545,8 @@ export class WebClientSettingsService {
 
       const merged: WebClientSettings = {
         enabled: dto.enabled ?? current.enabled,
+        webrtcEnabled: dto.webrtcEnabled ?? Boolean(current.webrtcEnabled),
+        iceServers: nextIceServers || undefined,
         idServerUrl: nextIdServerUrl || undefined,
         relayServerUrl: nextRelayServerUrl || undefined,
         serverPublicKey: nextServerPublicKey || undefined,
@@ -524,6 +572,18 @@ export class WebClientSettingsService {
       const updates: Record<string, string> = {};
       if (dto.enabled !== undefined)
         updates[this.KEYS.ENABLED] = String(dto.enabled);
+      if (dto.webrtcEnabled !== undefined)
+        updates[this.KEYS.WEBRTC_ENABLED] = String(dto.webrtcEnabled);
+      if (dto.iceServers !== undefined) {
+        const parsedIce = parseAndValidateIceServers(nextIceServers);
+        if (!parsedIce.valid) {
+          throw new BadRequestException({
+            message: 'Invalid web client configuration',
+            issues: [makeIssue('iceServers')],
+          });
+        }
+        updates[this.KEYS.ICE_SERVERS] = parsedIce.canonicalText;
+      }
       if (dto.idServerUrl !== undefined)
         updates[this.KEYS.ID_SERVER_URL] = nextIdServerUrl ?? '';
       if (dto.relayServerUrl !== undefined)
@@ -559,6 +619,10 @@ export class WebClientSettingsService {
 
       const committed: WebClientSettings = {
         ...merged,
+        iceServers:
+          dto.iceServers !== undefined
+            ? updates[this.KEYS.ICE_SERVERS] || undefined
+            : merged.iceServers,
         allowedOrigin:
           dto.allowedOrigin !== undefined &&
           validated &&
@@ -617,6 +681,8 @@ export class WebClientSettingsService {
   private parseSettings(map: Map<string, string>): WebClientSettings {
     return {
       enabled: map.get(this.KEYS.ENABLED) === 'true',
+      webrtcEnabled: map.get(this.KEYS.WEBRTC_ENABLED) === 'true',
+      iceServers: map.get(this.KEYS.ICE_SERVERS) || undefined,
       idServerUrl: map.get(this.KEYS.ID_SERVER_URL) || undefined,
       relayServerUrl: map.get(this.KEYS.RELAY_SERVER_URL) || undefined,
       serverPublicKey: map.get(this.KEYS.SERVER_PUBLIC_KEY) || undefined,
@@ -643,14 +709,17 @@ export class WebClientSettingsService {
 
     const persistAll = async (repo: Repository<SystemSetting>) => {
       for (const [key, value] of entries) {
+        const isSensitive = key === this.KEYS.ICE_SERVERS;
         let setting = await repo.findOne({ where: { key } });
         if (setting) {
           setting.value = value;
+          setting.isSensitive = isSensitive;
         } else {
           setting = repo.create({
             key,
             value,
             category: this.CATEGORY,
+            isSensitive,
             description: `Web client setting ${key}`,
           });
         }
