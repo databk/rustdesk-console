@@ -18,6 +18,8 @@ const SITE_FRONTEND_URL_KEY = 'general.siteFrontendUrl';
 const SITE_BACKEND_URL_KEY = 'general.siteBackendUrl';
 const WEBAUTHN_ENABLED_KEY = 'general.webauthnEnabled';
 const WEBAUTHN_RP_NAME_KEY = 'general.webauthnRpName';
+const WEBAUTHN_PASSKEY_TFA_TOTP_FALLBACK_KEY =
+  'general.webauthnPasskeyTfaTotpFallback';
 const DEVICE_CLONE_ISOLATION_KEY = 'general.deviceCloneIsolation';
 
 const DEFAULT_FRONTEND_URL = '';
@@ -27,6 +29,7 @@ const DEFAULT_LANGUAGE = 'en-US';
 const DEFAULT_JWT_EXPIRY_DAYS = 30;
 const DEFAULT_AUDIT_RETENTION_DAYS = 0;
 const DEFAULT_DEVICE_CLONE_ISOLATION = false;
+const DEFAULT_PASSKEY_TFA_TOTP_FALLBACK = true;
 const FALLBACK_URL = 'http://localhost:3000';
 
 // Refresh the in-memory device-clone-isolation snapshot at most this often so
@@ -43,6 +46,7 @@ const ALL_KEYS = [
   SITE_BACKEND_URL_KEY,
   WEBAUTHN_ENABLED_KEY,
   WEBAUTHN_RP_NAME_KEY,
+  WEBAUTHN_PASSKEY_TFA_TOTP_FALLBACK_KEY,
   DEVICE_CLONE_ISOLATION_KEY,
 ];
 
@@ -112,6 +116,9 @@ export class GeneralSettingsService implements OnModuleInit {
       webauthn: {
         enabled: this.readWebAuthnEnabled(values.get(WEBAUTHN_ENABLED_KEY)),
         rpName: values.get(WEBAUTHN_RP_NAME_KEY) ?? DEFAULT_RP_NAME,
+        passkeyTfaTotpFallback: this.readPasskeyTfaTotpFallback(
+          values.get(WEBAUTHN_PASSKEY_TFA_TOTP_FALLBACK_KEY),
+        ),
       },
     };
   }
@@ -164,14 +171,19 @@ export class GeneralSettingsService implements OnModuleInit {
   async getWebAuthnSettings(): Promise<{
     enabled: boolean;
     rpName: string;
+    passkeyTfaTotpFallback: boolean;
   }> {
     const values = await this.readValues([
       WEBAUTHN_ENABLED_KEY,
       WEBAUTHN_RP_NAME_KEY,
+      WEBAUTHN_PASSKEY_TFA_TOTP_FALLBACK_KEY,
     ]);
     return {
       enabled: this.readWebAuthnEnabled(values.get(WEBAUTHN_ENABLED_KEY)),
       rpName: values.get(WEBAUTHN_RP_NAME_KEY) ?? DEFAULT_RP_NAME,
+      passkeyTfaTotpFallback: this.readPasskeyTfaTotpFallback(
+        values.get(WEBAUTHN_PASSKEY_TFA_TOTP_FALLBACK_KEY),
+      ),
     };
   }
 
@@ -211,6 +223,9 @@ export class GeneralSettingsService implements OnModuleInit {
       webauthn: {
         enabled: dto.webauthn?.enabled ?? current.webauthn.enabled,
         rpName: dto.webauthn?.rpName ?? current.webauthn.rpName,
+        passkeyTfaTotpFallback:
+          dto.webauthn?.passkeyTfaTotpFallback ??
+          current.webauthn.passkeyTfaTotpFallback,
       },
     };
 
@@ -224,6 +239,10 @@ export class GeneralSettingsService implements OnModuleInit {
       [SITE_BACKEND_URL_KEY, merged.site.backendUrl ?? ''],
       [WEBAUTHN_ENABLED_KEY, String(merged.webauthn.enabled)],
       [WEBAUTHN_RP_NAME_KEY, merged.webauthn.rpName ?? DEFAULT_RP_NAME],
+      [
+        WEBAUTHN_PASSKEY_TFA_TOTP_FALLBACK_KEY,
+        String(merged.webauthn.passkeyTfaTotpFallback),
+      ],
     ]);
 
     await this.dataSource.transaction(async (manager) => {
@@ -276,6 +295,12 @@ export class GeneralSettingsService implements OnModuleInit {
   }
 
   private readWebAuthnEnabled(value: string | undefined): boolean {
+    if (value === 'false') return false;
+    return true;
+  }
+
+  private readPasskeyTfaTotpFallback(value: string | undefined): boolean {
+    if (value === undefined) return DEFAULT_PASSKEY_TFA_TOTP_FALLBACK;
     if (value === 'false') return false;
     return true;
   }

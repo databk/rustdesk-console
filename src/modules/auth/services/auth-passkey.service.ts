@@ -369,8 +369,22 @@ export class AuthPasskeyService {
   // ==================== Two-factor authentication ====================
 
   /**
+   * Whether TOTP can be used as a fallback for Passkey two-factor authentication.
+   * Requires both a configured TOTP secret and the administrator setting to be on.
+   */
+  async isTotpFallbackAvailable(user: User): Promise<boolean> {
+    if (!user.tfaSecret) return false;
+    return this.configService.isPasskeyTfaTotpFallbackEnabled();
+  }
+
+  /**
    * Initiate Passkey two-factor authentication
    * Called after password verification succeeds; generates authentication options and returns them to the client
+   *
+   * When the user also has TOTP configured and the administrator allows fallback,
+   * the response uses the RustDesk-client-compatible `email_check` / `tfa_check`
+   * shape and carries `passkey_options` as an extension. Browsers can still use
+   * Passkey, while the native RustDesk client shows its TOTP code dialog.
    *
    * @param user User who has passed password verification
    * @param buildUserPayload Callback that builds the user info payload
@@ -409,6 +423,8 @@ export class AuthPasskeyService {
       userVerification: 'preferred',
     });
 
+    const totpFallbackAvailable = await this.isTotpFallbackAvailable(user);
+
     const session = await this.loginSessionService.createSession({
       userGuid: user.guid,
       method: 'passkey_tfa',
@@ -417,15 +433,24 @@ export class AuthPasskeyService {
     });
 
     this.logger.log(
-      `User ${user.username} login requires Passkey two-factor authentication`,
+      `User ${user.username} login requires Passkey two-factor authentication${
+        totpFallbackAvailable ? ' (TOTP fallback available)' : ''
+      }`,
     );
 
-    return {
-      type: 'passkey_check',
+    const response: LoginResponse = {
+      type: totpFallbackAvailable ? 'email_check' : 'passkey_check',
       secret: session.guid,
       passkey_options: options,
+      tfa_fallback_available: totpFallbackAvailable,
       user: buildUserPayload(user),
     };
+
+    if (totpFallbackAvailable) {
+      response.tfa_type = 'tfa_check';
+    }
+
+    return response;
   }
 
   // ==================== Credential management ====================

@@ -248,12 +248,14 @@ export class AuthTfaService {
     }
 
     const session = await this.loginSessionService.findByGuid(secret, {
-      method: 'tfa',
       used: false,
       checkExpiry: true,
     });
 
-    if (!session) {
+    if (
+      !session ||
+      (session.method !== 'tfa' && session.method !== 'passkey_tfa')
+    ) {
       throw new UnauthorizedException({
         error: 'Login session expired or invalid, please log in again',
       });

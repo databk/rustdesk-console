@@ -163,7 +163,7 @@ export class AuthService {
 
     const context = this.createLoginContext(loginDto);
 
-    if (session.method === 'tfa') {
+    if (session.method === 'tfa' || session.method === 'passkey_tfa') {
       return this.tfaService.handleTfaLogin(loginDto, context);
     }
     return this.emailAuthService.handleEmailCodeLogin(loginDto, context);
@@ -323,6 +323,19 @@ export class AuthService {
     if (userInfo?.other?.passkey_tfa_enabled) {
       const hasPasskey = await this.passkeyService.hasCredentials(user.guid);
       if (hasPasskey) {
+        // The native RustDesk client has no WebAuthn support. When TOTP fallback
+        // is unavailable, fail with an actionable message instead of returning
+        // `passkey_check`, which the client can only render as a generic error.
+        if (deviceInfo?.type === 'client') {
+          const fallbackAvailable =
+            await this.passkeyService.isTotpFallbackAvailable(user);
+          if (!fallbackAvailable) {
+            throw new UnauthorizedException({
+              error:
+                'Passkey verification is required for this account, but the RustDesk client does not support Passkey. Please sign in via the web console or contact your administrator.',
+            });
+          }
+        }
         return this.passkeyService.initiatePasskeyTfa(user, buildPayload);
       }
     }

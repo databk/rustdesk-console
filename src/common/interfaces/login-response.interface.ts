@@ -17,6 +17,8 @@ export interface LoginResponse {
   secret?: string;
   /** Passkey authentication options, returned only when Passkey verification is required, for the browser to call navigator.credentials.get() */
   passkey_options?: PublicKeyCredentialRequestOptionsJSON;
+  /** Whether TOTP can be used as a fallback for a required Passkey 2FA step */
+  tfa_fallback_available?: boolean;
   /** User info */
   user?: {
     /** Stable database identifier */

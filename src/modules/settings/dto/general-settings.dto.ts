@@ -22,12 +22,24 @@ export class SiteSettingsDto {
 }
 
 export class WebAuthnSettingsDto {
+  enabled: boolean;
+
+  rpName?: string;
+
+  passkeyTfaTotpFallback: boolean;
+}
+
+export class UpdateWebAuthnSettingsDto {
   @IsBoolean()
   enabled: boolean;
 
   @IsOptional()
   @IsString()
   rpName?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  passkeyTfaTotpFallback?: boolean;
 }
 
 export class GeneralSettingsDto {
@@ -78,6 +90,6 @@ export class UpdateGeneralSettingsDto {
 
   @IsOptional()
   @ValidateNested()
-  @Type(() => WebAuthnSettingsDto)
-  webauthn?: WebAuthnSettingsDto;
+  @Type(() => UpdateWebAuthnSettingsDto)
+  webauthn?: UpdateWebAuthnSettingsDto;
 }

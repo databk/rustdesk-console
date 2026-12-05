@@ -159,7 +159,11 @@ describe('User group integration', () => {
             effectiveBackendUrl: 'http://localhost:3000',
           }),
         getWebAuthnSettings: () =>
-          Promise.resolve({ enabled: true, rpName: 'RustDesk Console' }),
+          Promise.resolve({
+            enabled: true,
+            rpName: 'RustDesk Console',
+            passkeyTfaTotpFallback: true,
+          }),
       } as unknown as GeneralSettingsService,
       dataSource,
       authorizationService as unknown as RbacAuthorizationService,
