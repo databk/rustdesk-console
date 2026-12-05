@@ -75,7 +75,8 @@ Main action groups:
 - Strategies: `strategy.*`
 - User groups: `user_group.*`
 - Settings: `settings.general.update`, `settings.smtp.*`, `settings.ldap.*`,
-  `settings.server_management.update`, `settings.web_client.update`
+  `settings.server_management.update`, `settings.web_client.update`,
+  `settings.web_client.probe`
 - OIDC providers: `oidc_provider.*`
 - Server management: `server.session.disconnect`,
   `server.service.config.update`, `server.service.<action>`,

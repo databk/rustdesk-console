@@ -652,7 +652,7 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
   private profileIdentity(): string {
     return JSON.stringify([
       this.configuration.requireConfiguration(),
-      this.configuration.getAllowedOrigin(),
+      [...this.configuration.getAllowedOrigins()].sort(),
       this.configuration.getUpstream('rendezvous'),
       this.configuration.getUpstream('relay'),
     ]);
