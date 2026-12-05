@@ -155,7 +155,7 @@ export class AuthController {
     @CurrentUser('id') userId: string,
     @Body() dto: UpdateTfaPreferenceDto,
   ) {
-    return this.mfaService.savePreference(userId, dto.order);
+    return this.mfaService.savePreference(userId, dto.order, dto.email_enabled);
   }
 
   // ==================== Passkey registration ====================

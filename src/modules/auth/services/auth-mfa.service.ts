@@ -16,6 +16,7 @@ import {
   TfaMethod,
 } from '../auth.constants';
 import { DeviceInfoDto } from '../dto/auth.dto';
+import { EmailService } from '../../email/email.service';
 import { AuthEmailService } from './auth-email.service';
 import { AuthPasskeyService } from './auth-passkey.service';
 import { AuthResponseHelper } from './auth-response.helper';
@@ -54,6 +55,7 @@ export class AuthMfaService {
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
     private readonly emailService: AuthEmailService,
+    private readonly mailService: EmailService,
     private readonly passkeyService: AuthPasskeyService,
     private readonly webAuthnConfig: WebAuthnConfigService,
     private readonly loginSessionService: LoginSessionService,
@@ -83,7 +85,29 @@ export class AuthMfaService {
             'Passkey two-factor authentication is enabled for this account, but Passkey is currently unavailable. Please contact your administrator.',
         });
       }
+      if (userInfo.email_verification) {
+        throw new UnauthorizedException({
+          error:
+            'Email verification is required for this account, but email delivery is currently unavailable. Please contact your administrator.',
+        });
+      }
       return null;
+    }
+
+    // "Require Email Verification" is an administrator policy: keep it as a
+    // mandatory step even if the user preferenced another method.
+    if (user.getUserInfo().email_verification) {
+      if (!methods.includes(TfaMethod.EMAIL)) {
+        throw new UnauthorizedException({
+          error:
+            'Email verification is required for this account, but email delivery is currently unavailable. Please contact your administrator.',
+        });
+      }
+      return {
+        methods: [TfaMethod.EMAIL],
+        selected: TfaMethod.EMAIL,
+        isClient: deviceInfo?.type === 'client',
+      };
     }
 
     const isClient = deviceInfo?.type === 'client';
@@ -176,12 +200,37 @@ export class AuthMfaService {
   async savePreference(
     userGuid: string,
     order: TfaMethod[],
+    emailEnabled?: boolean,
   ): Promise<{ message: string }> {
     const user = await this.authUserHelper.findByGuid(userGuid, {
       withTfaSecret: true,
     });
     if (!user) {
       throw new NotFoundException('User does not exist');
+    }
+
+    const userInfo = user.getUserInfo();
+    if (emailEnabled !== undefined) {
+      if (emailEnabled) {
+        if (!user.email) {
+          throw new BadRequestException(
+            'This account has no email address, so email verification cannot be enabled.',
+          );
+        }
+        if (!(await this.mailService.isEnabled())) {
+          throw new BadRequestException(
+            'Email delivery is not configured, so email verification cannot be enabled.',
+          );
+        }
+      } else if (userInfo.email_verification) {
+        throw new BadRequestException(
+          'The administrator requires email verification; it cannot be disabled.',
+        );
+      }
+
+      userInfo.other = userInfo.other || {};
+      userInfo.other.tfa_email_enabled = emailEnabled;
+      user.setUserInfo(userInfo);
     }
 
     const available = await this.getAvailableMethods(user);
@@ -198,10 +247,10 @@ export class AuthMfaService {
       }
     }
 
-    const userInfo = user.getUserInfo();
-    userInfo.other = userInfo.other || {};
-    userInfo.other.tfa_order = normalized;
-    user.setUserInfo(userInfo);
+    const updatedInfo = user.getUserInfo();
+    updatedInfo.other = updatedInfo.other || {};
+    updatedInfo.other.tfa_order = normalized;
+    user.setUserInfo(updatedInfo);
     await this.userRepository.save(user);
 
     this.logger.log(
@@ -230,7 +279,12 @@ export class AuthMfaService {
     if (user.tfaSecret) {
       available.push(TfaMethod.TOTP);
     }
-    if (userInfo.email_verification && user.email) {
+    if (
+      user.email &&
+      (userInfo.email_verification ||
+        userInfo.other?.tfa_email_enabled === true) &&
+      (await this.mailService.isEnabled())
+    ) {
       available.push(TfaMethod.EMAIL);
     }
 

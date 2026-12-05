@@ -9,6 +9,7 @@ import { AuthUserHelper } from './auth-user.helper';
 import { LoginSessionService } from './login-session.service';
 import { WebAuthnConfigService } from './webauthn-config.service';
 import { User, UserStatus } from '../../user/entities/user.entity';
+import { EmailService } from '../../email/email.service';
 import { TfaMethod } from '../auth.constants';
 
 jest.mock('uuid', () => {
@@ -36,6 +37,7 @@ describe('AuthMfaService', () => {
   let service: AuthMfaService;
   let userRepository: { save: jest.Mock };
   let emailService: { initiateEmailVerification: jest.Mock };
+  let mailService: { isEnabled: jest.Mock };
   let passkeyService: {
     hasCredentials: jest.Mock;
     buildPasskeyTfaOptions: jest.Mock;
@@ -57,6 +59,7 @@ describe('AuthMfaService', () => {
         user: { guid: 'user-guid', name: 'alice' },
       }),
     };
+    mailService = { isEnabled: jest.fn().mockResolvedValue(true) };
     passkeyService = {
       hasCredentials: jest.fn().mockResolvedValue(true),
       buildPasskeyTfaOptions: jest
@@ -78,6 +81,7 @@ describe('AuthMfaService', () => {
     service = new AuthMfaService(
       userRepository as unknown as Repository<User>,
       emailService as unknown as AuthEmailService,
+      mailService as unknown as EmailService,
       passkeyService as unknown as AuthPasskeyService,
       webAuthnConfig as unknown as WebAuthnConfigService,
       loginSessionService as unknown as LoginSessionService,
@@ -140,6 +144,21 @@ describe('AuthMfaService', () => {
         TfaMethod.EMAIL,
       ]);
     });
+
+    it('offers email to any user who opted in and has an email address', async () => {
+      const user = makeUser({ other: { tfa_email_enabled: true } });
+
+      await expect(service.getAvailableMethods(user)).resolves.toEqual([
+        TfaMethod.EMAIL,
+      ]);
+    });
+
+    it('does not offer email when SMTP is disabled', async () => {
+      mailService.isEnabled.mockResolvedValue(false);
+      const user = makeUser({ other: { tfa_email_enabled: true } });
+
+      await expect(service.getAvailableMethods(user)).resolves.toEqual([]);
+    });
   });
 
   describe('getRequirement', () => {
@@ -196,13 +215,39 @@ describe('AuthMfaService', () => {
         service.getRequirement(user, { type: 'browser' }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
+
+    it('keeps administrator-required email verification mandatory', async () => {
+      const user = makeUser(
+        {
+          email_verification: true,
+          other: { passkey_tfa_enabled: true, tfa_order: ['passkey', 'email'] },
+        },
+        'TOTP-SECRET',
+      );
+
+      await expect(
+        service.getRequirement(user, { type: 'browser' }),
+      ).resolves.toEqual({
+        methods: [TfaMethod.EMAIL],
+        selected: TfaMethod.EMAIL,
+        isClient: false,
+      });
+    });
+
+    it('fails closed when required email delivery is unavailable', async () => {
+      mailService.isEnabled.mockResolvedValue(false);
+      const user = makeUser({ email_verification: true });
+
+      await expect(
+        service.getRequirement(user, { type: 'browser' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
   });
 
   describe('initiate', () => {
     it('returns passkey options and the ordered method list for browsers', async () => {
       const user = makeUser(
         {
-          email_verification: true,
           other: { passkey_tfa_enabled: true },
         },
         'TOTP-SECRET',
@@ -216,7 +261,7 @@ describe('AuthMfaService', () => {
       expect(response).toMatchObject({
         type: 'passkey_check',
         secret: 'session-guid',
-        tfa_methods: [TfaMethod.PASSKEY, TfaMethod.TOTP, TfaMethod.EMAIL],
+        tfa_methods: [TfaMethod.PASSKEY, TfaMethod.TOTP],
       });
       expect(response.passkey_options).toEqual({
         challenge: 'webauthn-challenge',
@@ -369,6 +414,43 @@ describe('AuthMfaService', () => {
         (JSON.parse(saved.info) as { other: { tfa_order: TfaMethod[] } }).other
           .tfa_order,
       ).toEqual([TfaMethod.TOTP]);
+    });
+
+    it('enables email as an opt-in method', async () => {
+      const user = makeUser({}, 'TOTP-SECRET');
+      authUserHelper.findByGuid.mockResolvedValue(user);
+
+      await service.savePreference(
+        'user-guid',
+        [TfaMethod.TOTP, TfaMethod.EMAIL],
+        true,
+      );
+
+      const saved = userRepository.save.mock.calls[0][0] as User;
+      const info = JSON.parse(saved.info) as {
+        other: { tfa_order: TfaMethod[]; tfa_email_enabled: boolean };
+      };
+      expect(info.other.tfa_email_enabled).toBe(true);
+      expect(info.other.tfa_order).toEqual([TfaMethod.TOTP, TfaMethod.EMAIL]);
+    });
+
+    it('rejects enabling email without SMTP', async () => {
+      mailService.isEnabled.mockResolvedValue(false);
+      const user = makeUser({}, 'TOTP-SECRET');
+      authUserHelper.findByGuid.mockResolvedValue(user);
+
+      await expect(
+        service.savePreference('user-guid', [TfaMethod.TOTP], true),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rejects disabling administrator-required email verification', async () => {
+      const user = makeUser({ email_verification: true }, 'TOTP-SECRET');
+      authUserHelper.findByGuid.mockResolvedValue(user);
+
+      await expect(
+        service.savePreference('user-guid', [TfaMethod.TOTP], false),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 });

@@ -166,4 +166,8 @@ export class UpdateTfaPreferenceDto {
   @IsArray()
   @IsIn(TFA_METHOD_VALUES, { each: true })
   order: TfaMethod[];
+
+  @IsOptional()
+  @IsBoolean()
+  email_enabled?: boolean;
 }
