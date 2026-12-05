@@ -5,6 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
+import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Socket } from 'node:net';
@@ -35,13 +36,33 @@ export const WEB_CLIENT_GATEWAY_LIMITS = {
   handshakeMs: 12000,
   unauthenticatedSockets: 16,
   sockets: 512,
+  probeTickets: 16,
+  probeTicketMs: 15_000,
 };
 
+export interface GatewayProbeGrant {
+  gatewayPath: '/api/web-client/socket';
+  ticket: string;
+  expiresAt: string;
+}
+
+interface ProbeTicket {
+  allowedOrigins: ReadonlySet<string>;
+  expiresAt: number;
+}
+
 type Stage =
-  'ticket' | 'authorizing' | 'request' | 'opening' | 'reply' | 'opaque';
+  | 'ticket'
+  | 'probed'
+  | 'authorizing'
+  | 'request'
+  | 'opening'
+  | 'reply'
+  | 'opaque';
 interface Channel {
   browser: WebSocket;
   browserSocket?: Socket;
+  requestOrigin?: string;
   entryDirect: boolean;
   upstreamSocket?: Socket;
   upstream?: WebSocket;
@@ -74,6 +95,7 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebClientGateway.name);
   private readonly channels = new Set<Channel>();
   private readonly unauthenticated = new Set<Channel>();
+  private readonly probeTickets = new Map<string, ProbeTicket>();
   private server?: Server;
   private socketServer?: WebSocketServer;
   private destroyed = false;
@@ -148,7 +170,35 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
     }
     this.channels.clear();
     this.unauthenticated.clear();
+    this.probeTickets.clear();
     this.socketServer?.close();
+  }
+
+  /**
+   * Issue a short-lived, single-use probe ticket allowing an administrator to
+   * verify that the browser -> reverse proxy -> Console WebSocket Upgrade path
+   * works for the given origins, even before saving or enabling web client.
+   * Probe tickets can never open upstream hbbs/hbbr connections.
+   */
+  issueProbeTicket(allowedOrigins: string[]): GatewayProbeGrant {
+    this.pruneProbeTickets();
+    while (this.probeTickets.size >= WEB_CLIENT_GATEWAY_LIMITS.probeTickets) {
+      const oldest = this.probeTickets.keys().next();
+      if (oldest.done) break;
+      this.probeTickets.delete(oldest.value);
+    }
+    const ticket = randomBytes(32).toString('base64url');
+    const hash = this.hashTicket(ticket);
+    const expiresAt = Date.now() + WEB_CLIENT_GATEWAY_LIMITS.probeTicketMs;
+    this.probeTickets.set(hash, {
+      allowedOrigins: new Set(allowedOrigins),
+      expiresAt,
+    });
+    return {
+      gatewayPath: '/api/web-client/socket',
+      ticket,
+      expiresAt: new Date(expiresAt).toISOString(),
+    };
   }
 
   private readonly upgrade = (
@@ -167,7 +217,7 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
       if (
         this.destroyed ||
         request.url !== '/api/web-client/socket' ||
-        request.headers.origin !== this.configuration.getAllowedOrigin() ||
+        !this.isOriginEligibleForUpgrade(request.headers.origin) ||
         this.channels.size >= WEB_CLIENT_GATEWAY_LIMITS.sockets ||
         this.unauthenticated.size >=
           WEB_CLIENT_GATEWAY_LIMITS.unauthenticatedSockets
@@ -183,19 +233,33 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
   };
 
   private accept(browser: WebSocket, request?: IncomingMessage): void {
-    const origin = new URL(this.configuration.getAllowedOrigin());
+    const requestOrigin = request?.headers.origin;
+    let entryDirect = false;
+    if (request && typeof requestOrigin === 'string') {
+      try {
+        const origin = new URL(requestOrigin);
+        const defaultPort = origin.protocol === 'https:' ? 443 : 80;
+        const transportMatches =
+          origin.protocol === 'https:'
+            ? (request.socket as TLSSocket).encrypted === true
+            : (request.socket as TLSSocket).encrypted !== true;
+        // A plain/internal socket behind HTTPS belongs to a proxy hop, not the final browser sender.
+        entryDirect =
+          transportMatches &&
+          request.socket.localPort === Number(origin.port || defaultPort) &&
+          request.headers.host === origin.host &&
+          !Object.keys(request.headers).some(
+            (name) => name === 'forwarded' || name.startsWith('x-forwarded-'),
+          );
+      } catch {
+        entryDirect = false;
+      }
+    }
     const channel: Channel = {
       browser,
       browserSocket: request?.socket,
-      // A plain/internal socket belongs to a proxy hop, not the final browser sender.
-      entryDirect:
-        !!request &&
-        (request.socket as TLSSocket).encrypted === true &&
-        request.socket.localPort === Number(origin.port || 443) &&
-        request.headers.host === origin.host &&
-        !Object.keys(request.headers).some(
-          (name) => name === 'forwarded' || name.startsWith('x-forwarded-'),
-        ),
+      requestOrigin,
+      entryDirect,
       stage: 'ticket',
       stopped: false,
       replied: false,
@@ -238,20 +302,33 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
         this.stop(channel, 'protocol_error');
         return;
       }
+      const payload = bytes.toString('utf8');
+      const probeMatch =
+        /^\s*\{\s*"probe"\s*:\s*"([A-Za-z0-9_-]{43})"\s*\}\s*$/.exec(payload);
+      if (probeMatch) {
+        this.handleProbe(channel, probeMatch[1]);
+        return;
+      }
       // 单一 ticket 字段；重复属性、额外属性与转义别名均不接受。
       const match =
-        /^\s*\{\s*"ticket"\s*:\s*"([A-Za-z0-9_-]{43})"\s*\}\s*$/.exec(
-          bytes.toString('utf8'),
-        );
+        /^\s*\{\s*"ticket"\s*:\s*"([A-Za-z0-9_-]{43})"\s*\}\s*$/.exec(payload);
       if (!match) {
         this.stop(channel, 'protocol_error');
+        return;
+      }
+      // Draft probe origins can never authorize a real remote-control session.
+      if (!this.configuration.isOriginAllowed(channel.requestOrigin)) {
+        this.stop(channel, 'authorization_revoked');
         return;
       }
       channel.stage = 'authorizing';
       void this.authorize(channel, match[1]);
       return;
     }
-    if (!binary || ['authorizing', 'opening'].includes(channel.stage)) {
+    if (
+      !binary ||
+      ['probed', 'authorizing', 'opening'].includes(channel.stage)
+    ) {
       this.stop(channel, 'protocol_error');
       return;
     }
@@ -450,6 +527,52 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
     }
     if (channel.claim && !retainGrant)
       this.endGrant(channel.claim.sessionGuid, reason);
+  }
+
+  private handleProbe(channel: Channel, token: string): void {
+    const hash = this.hashTicket(token);
+    const ticket = this.probeTickets.get(hash);
+    this.probeTickets.delete(hash);
+    if (
+      !ticket ||
+      ticket.expiresAt <= Date.now() ||
+      typeof channel.requestOrigin !== 'string' ||
+      !ticket.allowedOrigins.has(channel.requestOrigin)
+    ) {
+      this.stop(channel, 'authorization_revoked');
+      return;
+    }
+    channel.stage = 'probed';
+    this.unauthenticated.delete(channel);
+    const response = JSON.stringify({
+      probe: 'ok',
+      origin: channel.requestOrigin,
+      entryDirect: channel.entryDirect,
+    });
+    channel.browser.send(response, () => {
+      this.stop(channel, 'probe_complete');
+    });
+  }
+
+  private isOriginEligibleForUpgrade(origin: string | undefined): boolean {
+    if (typeof origin !== 'string' || !origin) return false;
+    if (this.configuration.isOriginAllowed(origin)) return true;
+    this.pruneProbeTickets();
+    for (const ticket of this.probeTickets.values()) {
+      if (ticket.allowedOrigins.has(origin)) return true;
+    }
+    return false;
+  }
+
+  private pruneProbeTickets(): void {
+    const now = Date.now();
+    for (const [hash, ticket] of this.probeTickets) {
+      if (ticket.expiresAt <= now) this.probeTickets.delete(hash);
+    }
+  }
+
+  private hashTicket(value: string): string {
+    return createHash('sha256').update(value).digest('hex');
   }
 
   private endGrant(sessionGuid: string, reason: string): void {

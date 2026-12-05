@@ -734,7 +734,7 @@ describe('网关配置不可使用缺省或不可信来源', () => {
     await instance.onModuleInit();
     return instance;
   };
-  it('默认关闭，不暴露内部上游，启用时必须显式 HTTPS origin', async () => {
+  it('默认关闭，不暴露内部上游，启用时必须有合法安全上下文 origin', async () => {
     expect((await service({})).getConfiguration()).toEqual({ enabled: false });
     const missingOrigin = await service({
       ...valid,
@@ -745,19 +745,24 @@ describe('网关配置不可使用缺省或不可信来源', () => {
     );
     const internal = await service({
       ...valid,
-      WEB_CLIENT_ID_UPSTREAM_URL: 'ws://hbbs:21118',
+      WEB_CLIENT_ID_SERVER_URL: 'ws://hbbs:21118',
+      WEB_CLIENT_RELAY_SERVER_URL: 'ws://hbbr:21119',
     });
     expect(internal.getUpstream('rendezvous')).toBe('ws://hbbs:21118');
     expect(JSON.stringify(internal.getConfiguration())).not.toContain(
       'hbbs:21118',
     );
+    expect(JSON.stringify(internal.getConfiguration())).not.toContain(
+      'hbbr:21119',
+    );
   });
   it.each([
     'http://console.example.com',
-    'https://console.example.com/',
+    'http://192.168.1.10:21114',
+    'https://console.example.com/subpath',
     'https://user@console.example.com',
     'https://console.example.com?token=x',
-  ])('拒绝不精确或非HTTPS origin %s', async (origin) => {
+  ])('拒绝非法或非安全上下文 origin %s', async (origin) => {
     const instance = await service({
       ...valid,
       WEB_CLIENT_ALLOWED_ORIGIN: origin,
@@ -768,7 +773,7 @@ describe('网关配置不可使用缺省或不可信来源', () => {
     'https://hbbs',
     'ws://user:secret@hbbs:21118',
     'ws://hbbs:21118?token=secret',
-    ' ws://hbbs:21118',
+    'ws://hbbs:21118#frag',
   ])('拒绝危险内部 URL %s', async (url) => {
     const instance = await service({
       ...valid,

@@ -57,6 +57,8 @@ export interface HbbsPeerSnapshot {
   available: boolean;
   reason?: 'not_configured' | 'upstream_error';
   checked_at: string;
+  /** Lowercased hostname of the managed hbbs instance that supplied this snapshot. */
+  sourceHost?: string;
   peers: HbbsPeerSnapshotEntry[];
 }
 
@@ -191,9 +193,16 @@ export class ServerManagementService {
       const data = result['data'];
       if (!Array.isArray(data))
         throw new Error('hbbs peer registry response is missing a data array');
+      let sourceHost: string | undefined;
+      try {
+        sourceHost = new URL(config.url).hostname.toLowerCase();
+      } catch {
+        sourceHost = undefined;
+      }
       return {
         available: true,
         checked_at,
+        ...(sourceHost ? { sourceHost } : {}),
         peers: data
           .map(parseHbbsPeer)
           .filter((peer): peer is HbbsPeerSnapshotEntry => peer !== null),

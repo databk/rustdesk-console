@@ -10,17 +10,15 @@
 
 | 设置字段 | 说明 |
 | --- | --- |
-| 启用开关 | 开启后其余字段必须完整且有效 |
-| 允许的来源 | 浏览器实际使用的完整 HTTPS origin |
-| 公开 ID 服务器地址 | 对外发布的 `wss://` WebSocket 地址 |
-| 公开中继服务器地址 | 对外发布的 `wss://` WebSocket 地址 |
+| 启用开关 | 开启后其余必填字段必须完整且有效 |
+| ID 服务器地址 | Console 后端连接的 `hbbs` WebSocket 地址（`ws://` 或 `wss://`，如 `ws://hbbs:21118`） |
+| 中继服务器地址 | Console 后端连接的 `hbbr` WebSocket 地址（`ws://` 或 `wss://`，如 `ws://hbbr:21119`） |
 | 服务器公钥 | hbbs/hbbr 生成的 base64 公钥（`id_ed25519.pub`） |
-| 内部 ID 上游（可选） | 网关代理的容器网络上游，留空使用公开地址 |
-| 内部中继上游（可选） | 网关代理的容器网络上游，留空使用公开地址 |
+| 允许的来源（可选） | 浏览器访问地址的 origin，支持多个（换行/逗号分隔）与本机 `http://localhost`；留空默认继承通用设置里的站点前端地址 |
 
-允许的来源是浏览器实际访问地址的 HTTPS origin，包括非默认端口，不带路径或末尾斜线。上游地址由部署管理员配置，不能来自客户端的中继广告。上游示例是同一个 Docker 网络内的服务；不用通过公网绕回服务器。公开 WSS 地址继续用于被控端身份与中继广告校验，不包含票据。
+上游地址由部署管理员配置，供 Console 后端在容器网络或内网中直连 `hbbs`/`hbbr`，不会暴露给普通浏览器用户，也无需对外公开发布 `/ws/id` 和 `/ws/relay`。客户端收到的中继广告不能覆盖管理员配置的固定上游。
 
-Console Web 的 Nginx 模板已经为网关路径单独转发 WebSocket Upgrade。最外层 HTTPS 代理也须转发这一地址到 Console Web，保留 `Origin`、Upgrade 和 Connection，允许长连接。不要在访问日志、错误页或请求正文调试日志中记录票据；票据仅在首个 WebSocket 数据帧中出现，登录 JWT 不进入远控 Worker。
+Console Web 的 Docker Nginx 与 **v1.8.1+** 原生前端二进制均已转发 `/api/web-client/socket` 的 WebSocket Upgrade（低于 v1.8.1 的旧版原生前端二进制仍需外层代理直接将 `/api/web-client/socket` 路由到 Console 后端）。在使用 Docker Nginx 或 v1.8.1+ 原生前端时，若外层还有 HTTPS 反向代理，只需将这一路径（或全站）转发到 Console Web 并保留 `Origin`、Upgrade 和 Connection、允许长连接即可。不要在访问日志、错误页或请求正文调试日志中记录票据；票据仅在首个 WebSocket 数据帧中出现，登录 JWT 不进入远控 Worker。
 
 ## 角色升级行为
 
@@ -28,9 +26,9 @@ Console Web 的 Nginx 模板已经为网关路径单独转发 WebSocket Upgrade�
 
 文件传输另外要求 `web_client.file_transfer`，同角色依赖 `web_client.connect`，两项有效范围都必须覆盖目标。新增权限不会自动授予已有普通角色，也不会改变原生 `/peers` 的兼容 ACL。升级后应由所有者检查并分配所需角色。
 
-## 必须关闭浏览器直通的旁路
+## 可选安全加固：关闭浏览器直通的旁路
 
-原来直通 hbbs/hbbr 的匿名 WS/WSS 地址不能继续接受浏览器请求，否则浏览器可以避开 Console 网关。需要检查**所有**公开入口，包括旧 `/ws/id`、`/ws/relay`，以及裸 21118/21119 端口。
+不配置本节不影响网页远控通过 Console 网关正常工作；但如果希望严格防止用户使用其他浏览器客户端绕过 Console 角色权限直接访问 `hbbs`/`hbbr`，需要检查**所有**公开入口，包括旧 `/ws/id`、`/ws/relay`，以及裸 21118/21119 端口。
 
 - 裸 hbbs/hbbr WS 端口仅在 Docker 网络内暴露，或由入口代理接管并拒绝带 `Origin` 的请求。
 - 原生 TCP/UDP 的 21115/21116/21117 按原配置保留。
@@ -45,9 +43,9 @@ Console Web 的 Nginx 模板已经为网关路径单独转发 WebSocket Upgrade�
 保留 Console 数据、RustDesk server 数据、密钥、证书和当前 TCP/UDP 端口。不要直接覆盖整套 Compose。针对已有服务调整：
 
 1. Console 添加上面配置，保持与 hbbs/hbbr 位于同一 `rustdesk-net`。
-2. 移除 hbbs/hbbr 的公开 `21118:21118` / `21119:21119` 映射，仅 `expose` 对内；如需原生 WS，使用入口代理监听这些端口。
-3. 如使用 Console Web 内的 Nginx 作为原生 WS 入口，把本目录的 `nginx-raw-websocket.conf.example` 挂载为 `/etc/nginx/conf.d/20-raw-websocket.conf`，在 Console Web 上发布 `21118:21118` 和 `21119:21119`；两个原生服务仍只有网络内部 WS 端口。
-4. 原公开 `/ws/id` / `/ws/relay` 也配置同样的 Origin 分流，或者停止公开这两条直通路径。被控端广告仍须与固定中继地址的校验规则一致。
+2. （启用上方可选安全加固时）移除 hbbs/hbbr 的公开 `21118:21118` / `21119:21119` 映射，仅 `expose` 对内；如需原生 WS，使用入口代理监听这些端口。
+3. （启用上方可选安全加固时）如使用 Console Web 内的 Nginx 作为原生 WS 入口，把本目录的 `nginx-raw-websocket.conf.example` 挂载为 `/etc/nginx/conf.d/20-raw-websocket.conf`，在 Console Web 上发布 `21118:21118` 和 `21119:21119`；两个原生服务仍只有网络内部 WS 端口。
+4. （启用上方可选安全加固时）原公开 `/ws/id` / `/ws/relay` 也配置同样的 Origin 分流，或者停止公开这两条直通路径。被控端广告仍须与固定中继地址的校验规则一致。
 5. 保留精确旧镜像和旧 Compose 作为回退；切换前先在验收环境验证 Nginx 配置与升级。
 
 ## 上线验收
@@ -62,7 +60,7 @@ Console Web 的 Nginx 模板已经为网关路径单独转发 WebSocket Upgrade�
 | 连接后移除角色/禁用账号/撤销登录 | 服务端复验后关闭桌面和文件子连接 |
 | 设备禁用或登记 ID 改变 | 当前连接终止，不能继续沿旧授权操作 |
 | 管理员断开 | 仅当前 devices.disconnect 范围内可执行，真实网关关闭 |
-| 从浏览器直接访问原公开 WS/WSS | 所有旁路被入口拒绝 |
+| 从浏览器直接访问原公开 WS/WSS（启用可选安全加固时） | 所有旁路被入口拒绝 |
 | 原生 TCP 与需保留的原生 WS | 实际桌面客户端能正常登记和连接 |
 | 审计查看 | 有操作者、目标 ID、关联会话、来源及结束原因，无秘密/内容 |
 

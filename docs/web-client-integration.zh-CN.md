@@ -8,21 +8,19 @@
 
 | 设置字段 | 说明 |
 | --- | --- |
-| 启用开关 | 开启后其余字段必须完整且有效 |
-| 允许的来源 | 浏览器实际使用的完整 HTTPS origin |
-| 公开 ID 服务器地址 | 对外发布的 `wss://` WebSocket 地址 |
-| 公开中继服务器地址 | 对外发布的 `wss://` WebSocket 地址 |
-| 服务器公钥 | hbbs/hbbr 生成的 base64 公钥（`id_ed25519.pub`） |
-| 内部 ID 上游（可选） | 网关代理的容器网络上游，留空使用公开地址 |
-| 内部中继上游（可选） | 网关代理的容器网络上游，留空使用公开地址 |
+| 启用开关 | 开启后其余必填字段必须完整且有效 |
+| ID 服务器地址 | Console 后端连接 `hbbs` 的 `ws://` 或 `wss://` 地址（如 `ws://hbbs:21118`） |
+| 中继服务器地址 | Console 后端连接 `hbbr` 的 `ws://` 或 `wss://` 地址（如 `ws://hbbr:21119`） |
+| 服务器公钥 | hbbs/hbbr 生成的 base64 公钥（`id_ed25519.pub`，自动去除首尾空白） |
+| 允许的来源（可选） | 允许接入网关的浏览器 origin，可多行/逗号分隔；留空默认继承 **通用设置 → 站点前端地址** |
 
-允许的来源必须是浏览器实际使用的完整 HTTPS origin，包含非默认端口，不带末尾斜杠或路径。例如 IP 部署可填写 `https://203.0.113.10:22443`（示例地址，部署时替换）。不能从请求的 Host 或代理头自动推断该值。
+允许的来源接受 `https://` origin，以及符合浏览器安全上下文规范的本机环回地址（`http://localhost`、`http://*.localhost`、`http://127.0.0.1`、`http://[::1]`），会自动归一化末尾斜杠。支持填写多个来源以兼容内网和公网入口；不能从请求的 `Host` 或代理头自动推断。
 
-两个内部上游字段仅由后端使用，用来指定容器网络中的固定上游；留空时使用对应的公开 WSS 地址。公开地址仍用于原有客户端配置、公钥和记住密码的服务器身份绑定。请求体、浏览器收到的服务器广告均不能指定网关上游。
+ID 服务器与中继服务器地址仅由 Console 后端网关使用，不会通过 `GET /api/web-client/config` 暴露给普通浏览器用户。浏览器全程只连接同源 `/api/web-client/socket`，无需单独对外暴露 `/ws/id` 或 `/ws/relay` 的公网 `wss://` 入口。历史版本单独配置的 `idUpstreamUrl` / `relayUpstreamUrl` 在读取时会自动合并兼容。请求体和浏览器收到的中继广告均不能指定网关上游。
 
-反向代理须将 `/api/web-client/socket` 的 WebSocket Upgrade 转发到 Console，并允许长连接。原生 TCP/UDP 端口和服务器密钥继续保留，但不能继续允许普通浏览器通过原有公开 `/ws/id`、`/ws/relay` 直通服务器，绕过 Console 授权。部署时须处理这些路径和裸 WS 端口的浏览器旁路，具体示例与兼容边界见 [网关部署说明](../deploy/web-client-gateway/README.zh-CN.md)。仅完成设置表单并不能替代反向代理配置。
+超级管理员可通过 `POST /api/settings/web-client/probe` 对当前草稿或已保存配置执行实时探测：后端并发测试与 `hbbs`/`hbbr` 的 WebSocket 握手延迟，并在解析出至少一个有效允许来源时签发一枚 15 秒单次有效的网关探测票据，供前端验证浏览器经反向代理到 `/api/web-client/socket` 的 WebSocket Upgrade 通路（即使尚未启用网页客户端也可提前测试，且探测票据不能访问上游）。
 
-配套前端的 Docker Nginx 已包含受控网关的精确路由。官方原生前端二进制当前只代理普通 HTTP，没有实现 WebSocket Upgrade；使用该二进制时，前置 HTTPS 反向代理必须将 `/api/web-client/socket` 直接转到 Console 后端，保留原始 `Origin`。不能先交给原生前端的 `/api/` 通用代理，也不能改为直通 hbbs/hbbr。此要求仅涉及部署入口，不需要改动原生 RustDesk 客户端或服务端。
+反向代理须将 `/api/web-client/socket` 的 WebSocket Upgrade 转发到 Console 并保留原始 `Origin`、允许长连接。配套前端的 Docker Nginx 与 **v1.8.1+** 原生前端二进制均已支持 WebSocket Upgrade 转发（低于 v1.8.1 的旧版原生前端二进制需外层代理直接把 `/api/web-client/socket` 指向 Console 后端）。原生 TCP/UDP 端口和服务器密钥继续保留；如需严格防止技术用户绕过 Console 角色控制，建议在部署层进一步关闭公开 `/ws/id`、`/ws/relay` 与裸 21118/21119 端口的浏览器直通旁路，具体示例与兼容边界见 [网关部署说明](../deploy/web-client-gateway/README.zh-CN.md)。仅完成设置表单并不能替代外层反向代理的 WebSocket 转发配置。
 
 授权和单次票据保存在当前 Console 进程内。当前实现适用于单 Console 实例；重启会关闭现有网页会话。多实例部署须让授权 HTTP 请求和对应 WebSocket 到达同一实例，不能在没有会话亲和性的情况下随机分发。
 

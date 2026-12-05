@@ -55,6 +55,8 @@ export interface DevicePresenceEnrichment {
   available: boolean;
   reason?: 'not_configured' | 'upstream_error';
   checked_at: string;
+  /** Lowercased hostname of the managed hbbs server supplying this presence data. */
+  sourceHost?: string;
   /** Presence views keyed by the Console peer UUID. */
   byUuid: Map<string, DevicePresenceView>;
   /** Present only when the caller asked for a deployment-wide comparison. */
@@ -127,6 +129,7 @@ export class DevicePresenceService {
     return {
       available: true,
       checked_at: snapshot.checked_at,
+      ...(snapshot.sourceHost ? { sourceHost: snapshot.sourceHost } : {}),
       byUuid,
       ...(includeReport
         ? { report: await this.buildReport(snapshot, onlineAfter) }

@@ -110,6 +110,14 @@ describe('Web client gateway real WebSocket integration', () => {
   let idServer: WebSocketServer;
   let relayServer: WebSocketServer;
   let gateway: WebClientGateway;
+  let configuration: WebClientService;
+  let activeSettings: {
+    enabled: boolean;
+    allowedOrigin?: string;
+    serverPublicKey?: string;
+    idServerUrl?: string;
+    relayServerUrl?: string;
+  };
   let sessions: WebClientSessionService;
   let allowed: boolean;
   let idReply: Buffer;
@@ -165,16 +173,15 @@ describe('Web client gateway real WebSocket integration', () => {
     });
     await listening(idHttp);
     await listening(relayHttp);
-    const configuration = new WebClientService({
-      getActiveConfig: () => ({
-        enabled: true,
-        allowedOrigin: ORIGIN,
-        serverPublicKey: KEY,
-        idServerUrl: 'wss://public.example.test/ws/id',
-        relayServerUrl: 'wss://public.example.test/ws/relay',
-        idUpstreamUrl: url(idHttp),
-        relayUpstreamUrl: url(relayHttp),
-      }),
+    activeSettings = {
+      enabled: true,
+      allowedOrigin: `${ORIGIN}\nhttp://localhost:21114`,
+      serverPublicKey: KEY,
+      idServerUrl: url(idHttp),
+      relayServerUrl: url(relayHttp),
+    };
+    configuration = new WebClientService({
+      getActiveConfig: () => activeSettings,
     } as unknown as WebClientSettingsService);
     await configuration.onModuleInit();
     validate = jest.fn(() => {
@@ -675,4 +682,97 @@ describe('Web client gateway real WebSocket integration', () => {
     await closed(clients[0]);
     expect(idConnections + relayConnections).toBe(0);
   }, 8000);
+
+  it('accepts secondary configured loopback origin for real sessions', async () => {
+    const grant = await sessions.create(ACTOR, TARGET);
+    const socket = await connect(
+      '/api/web-client/socket',
+      'http://localhost:21114',
+    );
+    const reply = received(socket);
+    socket.send(JSON.stringify({ ticket: grant.tickets.rendezvous }));
+    expect(await reply).toEqual({
+      bytes: Buffer.from('{"ready":true}'),
+      binary: false,
+    });
+    const end = closed(socket);
+    socket.close();
+    await end;
+  });
+
+  it('allows single-use admin gateway probe even while web client is disabled and never opens upstream', async () => {
+    activeSettings = { enabled: false };
+    await configuration.refresh();
+    await expect(connect('/api/web-client/socket', ORIGIN)).rejects.toThrow(
+      '403',
+    );
+
+    const draftOrigin = 'https://draft.example.test';
+    const probe = gateway.issueProbeTicket([draftOrigin]);
+    const socket = await connect(probe.gatewayPath, draftOrigin);
+    const reply = received(socket);
+    const end = closed(socket);
+    socket.send(JSON.stringify({ probe: probe.ticket }));
+    const frame = await reply;
+    expect(frame.binary).toBe(false);
+    expect(JSON.parse(frame.bytes.toString('utf8'))).toEqual({
+      probe: 'ok',
+      origin: draftOrigin,
+      entryDirect: false,
+    });
+    expect(await end).toBe(1000);
+    expect(idConnections + relayConnections).toBe(0);
+
+    // Ticket is single-use: subsequent upgrade for the draft origin is rejected.
+    await expect(
+      connect('/api/web-client/socket', draftOrigin),
+    ).rejects.toThrow('403');
+  });
+
+  it('prevents a draft probe origin from authorizing a real session ticket', async () => {
+    const grant = await sessions.create(ACTOR, TARGET);
+    const draftOrigin = 'https://draft-only.example.test';
+    gateway.issueProbeTicket([draftOrigin]);
+    const socket = await connect('/api/web-client/socket', draftOrigin);
+    const end = closed(socket);
+    socket.send(JSON.stringify({ ticket: grant.tickets.rendezvous }));
+    expect(await end).toBe(4403);
+    expect(idConnections + relayConnections).toBe(0);
+  });
+
+  it('rejects cross-origin probe ticket use, ticket replay on an allowed origin, and malformed probe frames', async () => {
+    const draftOrigin = 'https://draft-cross.example.test';
+    const probe = gateway.issueProbeTicket([draftOrigin]);
+
+    // Presenting draft-bound ticket from configured ORIGIN fails 4403 and burns the ticket.
+    const draftSocket = await connect('/api/web-client/socket', draftOrigin);
+    const draftEnd = closed(draftSocket);
+    const wrongOriginSocket = await connect('/api/web-client/socket', ORIGIN);
+    const wrongEnd = closed(wrongOriginSocket);
+    wrongOriginSocket.send(JSON.stringify({ probe: probe.ticket }));
+    expect(await wrongEnd).toBe(4403);
+
+    // Presenting the burned original ticket on its allowed draftOrigin also fails 4403.
+    draftSocket.send(JSON.stringify({ probe: probe.ticket }));
+    expect(await draftEnd).toBe(4403);
+
+    // Replaying a successfully redeemed ticket on the same allowed origin also fails 4403.
+    const replayProbe = gateway.issueProbeTicket([ORIGIN]);
+    const first = await connect('/api/web-client/socket', ORIGIN);
+    const firstEnd = closed(first);
+    first.send(JSON.stringify({ probe: replayProbe.ticket }));
+    expect(await firstEnd).toBe(1000);
+
+    const replay = await connect('/api/web-client/socket', ORIGIN);
+    const replayEnd = closed(replay);
+    replay.send(JSON.stringify({ probe: replayProbe.ticket }));
+    expect(await replayEnd).toBe(4403);
+
+    // Malformed probe frame closes with protocol error 1008.
+    const badFrame = await connect('/api/web-client/socket', ORIGIN);
+    const badEnd = closed(badFrame);
+    badFrame.send(JSON.stringify({ probe: 12345 }));
+    expect(await badEnd).toBe(1008);
+    expect(idConnections + relayConnections).toBe(0);
+  });
 });
