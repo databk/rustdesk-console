@@ -85,10 +85,13 @@ export class AuthMfaService {
             'Passkey two-factor authentication is enabled for this account, but Passkey is currently unavailable. Please contact your administrator.',
         });
       }
-      if (userInfo.email_verification) {
+      if (
+        userInfo.email_verification ||
+        userInfo.other?.tfa_email_enabled === true
+      ) {
         throw new UnauthorizedException({
           error:
-            'Email verification is required for this account, but email delivery is currently unavailable. Please contact your administrator.',
+            'Email verification is enabled for this account, but email delivery is currently unavailable. Please contact your administrator.',
         });
       }
       return null;
@@ -189,7 +192,27 @@ export class AuthMfaService {
       });
     }
 
-    return this.createChallenge(user, { ...requirement, selected: method });
+    // Build the replacement challenge first. Sending the email code may fail
+    // before a new session exists, which keeps the parent session usable so
+    // the browser can continue with TOTP or Passkey instead.
+    const response = await this.createChallenge(
+      user,
+      { ...requirement, selected: method },
+      { deleteExisting: false },
+    );
+
+    // Claim the parent session atomically. A session revoked by a password
+    // reset (or already consumed by a concurrent request) cannot be replayed.
+    try {
+      await this.loginSessionService.markSessionUsed(session);
+    } catch (error) {
+      if (response.secret) {
+        await this.loginSessionService.deleteSession(response.secret);
+      }
+      throw error;
+    }
+
+    return response;
   }
 
   /**
@@ -314,16 +337,46 @@ export class AuthMfaService {
   private async createChallenge(
     user: User,
     requirement: MfaRequirement,
+    options: { deleteExisting?: boolean } = {},
   ): Promise<LoginResponse> {
     const { methods, selected, isClient } = requirement;
     const buildUserPayload = (target: User) =>
       this.authResponseHelper.buildUserPayload(target);
 
     if (selected === TfaMethod.EMAIL) {
-      const response = await this.emailService.initiateEmailVerification(
-        user,
-        buildUserPayload,
-      );
+      let response: LoginResponse;
+      try {
+        response = await this.emailService.initiateEmailVerification(
+          user,
+          buildUserPayload,
+          { deleteExisting: options.deleteExisting },
+        );
+      } catch (error) {
+        // If email delivery fails but the account has another method, keep
+        // the pending login usable by offering that method instead.
+        if (!user.getUserInfo().email_verification) {
+          const fallbackMethods = methods.filter(
+            (method) => method !== TfaMethod.EMAIL,
+          );
+          const fallback = fallbackMethods.find(
+            (method) => !isClient || method !== TfaMethod.PASSKEY,
+          );
+          if (fallback) {
+            this.logger.warn(
+              `Email delivery failed for ${logSafe(
+                user.username,
+              )}; falling back to ${fallback}`,
+            );
+            return this.createChallenge(
+              user,
+              { ...requirement, methods: fallbackMethods, selected: fallback },
+              options,
+            );
+          }
+        }
+        throw error;
+      }
+
       if (!isClient) {
         response.tfa_methods = methods;
       }
@@ -337,7 +390,7 @@ export class AuthMfaService {
       return response;
     }
 
-    const options =
+    const passkeyOptions =
       selected === TfaMethod.PASSKEY
         ? await this.passkeyService.buildPasskeyTfaOptions(user)
         : null;
@@ -346,10 +399,10 @@ export class AuthMfaService {
       userGuid: user.guid,
       // A passkey_tfa session keeps the WebAuthn challenge; TOTP uses a
       // plain tfa session and the same TOTP handler accepts both.
-      method: options ? 'passkey_tfa' : 'tfa',
-      code: options?.challenge,
+      method: passkeyOptions ? 'passkey_tfa' : 'tfa',
+      code: passkeyOptions?.challenge,
       expiryMinutes: TFA_LOGIN_SESSION_EXPIRY_MINUTES,
-      deleteExisting: true,
+      deleteExisting: options.deleteExisting ?? true,
     });
 
     const response: LoginResponse = {
@@ -359,8 +412,8 @@ export class AuthMfaService {
       ...(isClient ? {} : { tfa_methods: methods }),
     };
 
-    if (selected === TfaMethod.PASSKEY && options) {
-      response.passkey_options = options;
+    if (selected === TfaMethod.PASSKEY && passkeyOptions) {
+      response.passkey_options = passkeyOptions;
     }
     if (selected === TfaMethod.TOTP) {
       response.tfa_type = 'tfa_check';

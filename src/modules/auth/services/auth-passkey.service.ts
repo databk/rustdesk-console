@@ -308,6 +308,18 @@ export class AuthPasskeyService {
       throw new UnauthorizedException({ error: 'User does not exist' });
     }
 
+    // An administrator-required email step must not be bypassed by completing
+    // a pending Passkey two-factor challenge.
+    if (
+      session.method === 'passkey_tfa' &&
+      user.getUserInfo().email_verification
+    ) {
+      throw new UnauthorizedException({
+        error:
+          'Email verification is required for this account, please log in again',
+      });
+    }
+
     if (user.status === UserStatus.DISABLED) {
       throw new UnauthorizedException({ error: 'Account has been disabled' });
     }

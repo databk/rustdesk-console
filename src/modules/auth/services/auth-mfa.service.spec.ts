@@ -46,6 +46,8 @@ describe('AuthMfaService', () => {
   let loginSessionService: {
     createSession: jest.Mock;
     findByGuid: jest.Mock;
+    markSessionUsed: jest.Mock;
+    deleteSession: jest.Mock;
   };
   let authUserHelper: { findByGuid: jest.Mock };
 
@@ -75,6 +77,8 @@ describe('AuthMfaService', () => {
         method: 'passkey_tfa',
         used: false,
       }),
+      markSessionUsed: jest.fn().mockResolvedValue(undefined),
+      deleteSession: jest.fn().mockResolvedValue(undefined),
     };
     authUserHelper = { findByGuid: jest.fn() };
 
@@ -242,6 +246,15 @@ describe('AuthMfaService', () => {
         service.getRequirement(user, { type: 'browser' }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
+
+    it('does not skip an opted-in email factor when delivery fails', async () => {
+      mailService.isEnabled.mockResolvedValue(false);
+      const user = makeUser({ other: { tfa_email_enabled: true } });
+
+      await expect(
+        service.getRequirement(user, { type: 'browser' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
   });
 
   describe('initiate', () => {
@@ -374,6 +387,71 @@ describe('AuthMfaService', () => {
       await expect(
         service.select('session-guid', TfaMethod.TOTP, { type: 'browser' }),
       ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('claims the parent session and rolls back a revoked switch', async () => {
+      const user = makeUser({}, 'TOTP-SECRET');
+      authUserHelper.findByGuid.mockResolvedValue(user);
+      loginSessionService.findByGuid.mockResolvedValue({
+        guid: 'parent-session',
+        userGuid: 'user-guid',
+        method: 'tfa',
+        used: false,
+      });
+      loginSessionService.createSession.mockResolvedValue({
+        guid: 'new-session',
+      });
+      loginSessionService.markSessionUsed.mockRejectedValue(
+        new UnauthorizedException('already revoked'),
+      );
+
+      await expect(
+        service.select('parent-session', TfaMethod.TOTP, { type: 'browser' }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(loginSessionService.markSessionUsed).toHaveBeenCalledWith(
+        expect.objectContaining({ guid: 'parent-session' }),
+      );
+      expect(loginSessionService.deleteSession).toHaveBeenCalledWith(
+        'new-session',
+      );
+    });
+
+    it('keeps the parent session usable when email delivery fails', async () => {
+      const user = makeUser({ other: { tfa_email_enabled: true } });
+      authUserHelper.findByGuid.mockResolvedValue(user);
+      emailService.initiateEmailVerification.mockRejectedValue(
+        new BadRequestException('smtp down'),
+      );
+
+      await expect(
+        service.select('session-guid', TfaMethod.EMAIL, { type: 'browser' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(loginSessionService.markSessionUsed).not.toHaveBeenCalled();
+      expect(loginSessionService.createSession).not.toHaveBeenCalled();
+    });
+
+    it('falls back to another method when email delivery fails', async () => {
+      const user = makeUser(
+        { other: { tfa_email_enabled: true } },
+        'TOTP-SECRET',
+      );
+      authUserHelper.findByGuid.mockResolvedValue(user);
+      emailService.initiateEmailVerification.mockRejectedValue(
+        new BadRequestException('smtp down'),
+      );
+
+      const response = await service.select('session-guid', TfaMethod.EMAIL, {
+        type: 'browser',
+      });
+
+      expect(response).toMatchObject({
+        type: 'email_check',
+        tfa_type: 'tfa_check',
+        tfa_methods: [TfaMethod.TOTP],
+      });
+      expect(loginSessionService.markSessionUsed).toHaveBeenCalledTimes(1);
     });
   });
 

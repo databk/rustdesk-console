@@ -232,6 +232,15 @@ export class AuthTfaService {
       throw new UnauthorizedException({ error: 'User does not exist' });
     }
 
+    // The administrator can require email verification. Do not let a stale
+    // TOTP/Passkey challenge complete the login and bypass that policy.
+    if (user.getUserInfo().email_verification) {
+      throw new UnauthorizedException({
+        error:
+          'Email verification is required for this account, please log in again',
+      });
+    }
+
     if (username && user.username !== username && user.email !== username) {
       throw new UnauthorizedException({ error: 'User info mismatch' });
     }

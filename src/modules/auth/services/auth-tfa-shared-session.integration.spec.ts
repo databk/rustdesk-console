@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { UnauthorizedException } from '@nestjs/common';
 import { authenticator } from 'otplib';
 import { DataSource, Repository } from 'typeorm';
 import { AuthTfaService } from './auth-tfa.service';
@@ -121,5 +122,54 @@ describe('TOTP verification with a Passkey 2FA session', () => {
       guid: session.guid,
     });
     expect(usedSession?.used).toBe(true);
+  });
+
+  it('rejects TOTP when the administrator requires email verification', async () => {
+    const secret = authenticator.generateSecret();
+    const user = new User();
+    user.guid = 'user-email-required';
+    user.username = 'email-required-user';
+    user.status = UserStatus.ACTIVE;
+    user.isAdmin = false;
+    user.password = 'hashed-password';
+    user.tfaSecret = secret;
+    user.info = JSON.stringify({ email_verification: true, other: {} });
+    await userRepository.save(user);
+
+    const session = await sessionRepository.save(
+      sessionRepository.create({
+        guid: 'email-required-session',
+        userGuid: user.guid,
+        method: 'passkey_tfa',
+        code: 'webauthn-challenge',
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+        used: false,
+      }),
+    );
+
+    await expect(
+      service.handleTfaLogin(
+        {
+          username: user.username,
+          tfaCode: authenticator.generate(secret),
+          secret: session.guid,
+        },
+        {
+          generateToken: () => Promise.resolve('access-token'),
+          createOrUpdateDevice: () => Promise.resolve(),
+          buildUserPayload: (u) => ({
+            guid: u.guid,
+            name: u.username,
+            status: u.status,
+            is_admin: u.isAdmin,
+          }),
+        },
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    const unusedSession = await sessionRepository.findOneBy({
+      guid: session.guid,
+    });
+    expect(unusedSession?.used).toBe(false);
   });
 });
