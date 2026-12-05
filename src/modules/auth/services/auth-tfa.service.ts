@@ -11,11 +11,9 @@ import { authenticator } from 'otplib';
 import { User, UserStatus } from '../../user/entities/user.entity';
 import { LoginDto } from '../dto/auth.dto';
 import { LoginResponse } from '../../../common/interfaces';
-import { TFA_LOGIN_SESSION_EXPIRY_MINUTES } from '../auth.constants';
 import { LoginSessionService } from './login-session.service';
 import { AuthUserHelper } from './auth-user.helper';
 import { AuthLoginHelper, LoginContext } from './auth-login.helper';
-import { UserPayload } from './auth-response.helper';
 import { errorTrace } from '../../../common/logging/error-trace';
 import { logSafe } from '../../../common/logging/log-safe';
 
@@ -189,42 +187,6 @@ export class AuthTfaService {
     this.logger.log(`TFA disabled for user ${logSafe(user.username)}`);
 
     return { message: '2FA disabled' };
-  }
-
-  /**
-   * Initiate TFA login verification
-   * Called after password verification succeeds when the user has TFA enabled.
-   *
-   * Security note:
-   * Creates a one-time login session; the returned secret field is actually the session's guid (UUID).
-   * The client sends this value back via the secret field during second-step verification.
-   * The TFA secret (tfaSecret) always stays on the server and is never returned to the client.
-   *
-   * @param user User who has passed password verification
-   * @param buildUserPayload Callback that builds the user info payload
-   * @returns Login response containing the session identifier secret (actually the guid); type is email_check for client compatibility
-   */
-  async initiateTfaLogin(
-    user: User,
-    buildUserPayload: (user: User) => UserPayload,
-  ): Promise<LoginResponse> {
-    const session = await this.loginSessionService.createSession({
-      userGuid: user.guid,
-      method: 'tfa',
-      expiryMinutes: TFA_LOGIN_SESSION_EXPIRY_MINUTES,
-      deleteExisting: true,
-    });
-
-    this.logger.log(
-      `User ${logSafe(user.username)} login requires TFA verification; session created`,
-    );
-
-    return {
-      type: 'email_check',
-      tfa_type: 'tfa_check',
-      secret: session.guid,
-      user: buildUserPayload(user),
-    };
   }
 
   /**

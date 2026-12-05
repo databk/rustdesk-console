@@ -4,10 +4,15 @@ import {
   IsBoolean,
   IsEmail,
   IsIn,
+  IsArray,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { LOGIN_TYPE_VALUES } from '../auth.constants';
+import {
+  LOGIN_TYPE_VALUES,
+  TFA_METHOD_VALUES,
+  type TfaMethod,
+} from '../auth.constants';
 
 /**
  * DeviceInfoDto
@@ -136,4 +141,29 @@ export class VerifyTfaDto {
 export class DisableTfaDto {
   @IsString()
   code: string;
+}
+
+/**
+ * Switch the pending login to another available two-factor method
+ */
+export class SelectTfaMethodDto {
+  @IsString()
+  secret: string;
+
+  @IsIn(TFA_METHOD_VALUES)
+  method: TfaMethod;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeviceInfoDto)
+  deviceInfo?: DeviceInfoDto;
+}
+
+/**
+ * Persist the user's preferred two-factor method order
+ */
+export class UpdateTfaPreferenceDto {
+  @IsArray()
+  @IsIn(TFA_METHOD_VALUES, { each: true })
+  order: TfaMethod[];
 }

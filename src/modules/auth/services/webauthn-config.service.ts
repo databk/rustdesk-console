@@ -71,18 +71,6 @@ export class WebAuthnConfigService {
   }
 
   /**
-   * Whether a user with both Passkey and TOTP configured may fall back to TOTP
-   * when Passkey two-factor authentication is required.
-   *
-   * Read directly from settings instead of the cached RP config so an
-   * administrator's change takes effect immediately.
-   */
-  async isPasskeyTfaTotpFallbackEnabled(): Promise<boolean> {
-    const webauthn = await this.generalSettingsService.getWebAuthnSettings();
-    return webauthn.passkeyTfaTotpFallback;
-  }
-
-  /**
    * Invalidate the configuration cache
    * Called after an administrator updates the configuration
    */

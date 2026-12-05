@@ -18,11 +18,7 @@ const DEFAULT_SETTINGS = {
   auditRetentionDays: 0,
   deviceCloneIsolation: false,
   site: { frontendUrl: '', backendUrl: '' },
-  webauthn: {
-    enabled: true,
-    rpName: 'RustDesk Console',
-    passkeyTfaTotpFallback: true,
-  },
+  webauthn: { enabled: true, rpName: 'RustDesk Console' },
 };
 
 describe('GeneralSettingsService', () => {
@@ -76,7 +72,7 @@ describe('GeneralSettingsService', () => {
       ...DEFAULT_SETTINGS,
       watermarkEnabled: false,
     });
-    await expect(repository.count()).resolves.toBe(10);
+    await expect(repository.count()).resolves.toBe(9);
   });
 
   it('persists jwtExpiryDays and reads it back', async () => {
@@ -167,11 +163,7 @@ describe('GeneralSettingsService', () => {
     await service.updateSettings({
       watermarkEnabled: true,
       site: { frontendUrl: 'https://admin.example.com', backendUrl: '' },
-      webauthn: {
-        enabled: false,
-        rpName: 'Custom RP',
-        passkeyTfaTotpFallback: false,
-      },
+      webauthn: { enabled: false, rpName: 'Custom RP' },
     });
 
     const settings = await service.getSettings();
@@ -179,10 +171,6 @@ describe('GeneralSettingsService', () => {
     expect(settings.site.backendUrl).toBe('');
     expect(settings.webauthn.enabled).toBe(false);
     expect(settings.webauthn.rpName).toBe('Custom RP');
-    expect(settings.webauthn.passkeyTfaTotpFallback).toBe(false);
-
-    const webauthn = await service.getWebAuthnSettings();
-    expect(webauthn.passkeyTfaTotpFallback).toBe(false);
   });
 
   it('resolves effective backend url with fallback chain', async () => {
@@ -208,11 +196,7 @@ describe('GeneralSettingsService', () => {
     await service.updateSettings({
       watermarkEnabled: false,
       defaultLanguage: 'zh-CN',
-      webauthn: {
-        enabled: true,
-        rpName: 'RP',
-        passkeyTfaTotpFallback: false,
-      },
+      webauthn: { enabled: true, rpName: 'RP' },
     });
     await expect(service.getFrontendSettings()).resolves.toEqual({
       watermarkEnabled: false,

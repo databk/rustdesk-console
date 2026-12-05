@@ -26,6 +26,29 @@ export const JWT_DEFAULT_SECRET =
   'rustdesk-api-secret-key-change-in-production';
 
 /**
+ * Two-factor authentication method
+ * Stored in UserInfo.other.tfa_order as the user's preferred order.
+ */
+export enum TfaMethod {
+  /** Passkey / WebAuthn (browser only; the native client cannot use it) */
+  PASSKEY = 'passkey',
+  /** Time-based one-time password from an authenticator app */
+  TOTP = 'totp',
+  /** Email verification code */
+  EMAIL = 'email',
+}
+
+/** List of allowed TFA method values, used by class-validator @IsIn */
+export const TFA_METHOD_VALUES: string[] = Object.values(TfaMethod);
+
+/** Default preference order when the user has not chosen one */
+export const DEFAULT_TFA_METHOD_ORDER: TfaMethod[] = [
+  TfaMethod.PASSKEY,
+  TfaMethod.TOTP,
+  TfaMethod.EMAIL,
+];
+
+/**
  * Login type enum
  * Corresponds to the LoginDto.type field and identifies the login flow requested by the client
  */

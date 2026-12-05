@@ -4,6 +4,7 @@ export { AuthTfaService } from './auth-tfa.service';
 export { AuthEmailService } from './auth-email.service';
 export { AuthDeviceService } from './auth-device.service';
 export { AuthPasskeyService } from './auth-passkey.service';
+export { AuthMfaService } from './auth-mfa.service';
 export { WebAuthnConfigService } from './webauthn-config.service';
 export { TokenCleanupService } from './token-cleanup.service';
 export { AuthResponseHelper } from './auth-response.helper';

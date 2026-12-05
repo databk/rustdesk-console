@@ -1,0 +1,325 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { User } from '../../user/entities/user.entity';
+import { LoginResponse } from '../../../common/interfaces';
+import {
+  DEFAULT_TFA_METHOD_ORDER,
+  TFA_LOGIN_SESSION_EXPIRY_MINUTES,
+  TFA_METHOD_VALUES,
+  TfaMethod,
+} from '../auth.constants';
+import { DeviceInfoDto } from '../dto/auth.dto';
+import { AuthEmailService } from './auth-email.service';
+import { AuthPasskeyService } from './auth-passkey.service';
+import { AuthResponseHelper } from './auth-response.helper';
+import { AuthUserHelper } from './auth-user.helper';
+import { LoginSessionService } from './login-session.service';
+import { WebAuthnConfigService } from './webauthn-config.service';
+import { logSafe } from '../../../common/logging/log-safe';
+
+/** Resolved two-factor requirement for the current login attempt */
+export interface MfaRequirement {
+  /** Available methods in the user's preferred order */
+  methods: TfaMethod[];
+  /** Method selected for this device (the first one the device supports) */
+  selected: TfaMethod;
+  /** Whether the request comes from the native RustDesk client */
+  isClient: boolean;
+}
+
+function isTfaMethod(value: unknown): value is TfaMethod {
+  return typeof value === 'string' && TFA_METHOD_VALUES.includes(value);
+}
+
+/**
+ * Multi-factor authentication coordinator
+ *
+ * Unifies Passkey, TOTP, and email verification behind a single user-defined
+ * preference order. Browsers receive every available method and can switch
+ * between them; the native RustDesk client receives the first method it
+ * supports (it cannot use Passkey and cannot switch methods).
+ */
+@Injectable()
+export class AuthMfaService {
+  private readonly logger = new Logger(AuthMfaService.name);
+
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+    private readonly emailService: AuthEmailService,
+    private readonly passkeyService: AuthPasskeyService,
+    private readonly webAuthnConfig: WebAuthnConfigService,
+    private readonly loginSessionService: LoginSessionService,
+    private readonly authUserHelper: AuthUserHelper,
+    private readonly authResponseHelper: AuthResponseHelper,
+  ) {}
+
+  /**
+   * Resolve which second factor (if any) the user must complete.
+   * Returns null when the user has no second factor configured.
+   */
+  async getRequirement(
+    user: User,
+    deviceInfo?: DeviceInfoDto,
+  ): Promise<MfaRequirement | null> {
+    const methods = await this.getAvailableMethods(user);
+    if (methods.length === 0) {
+      // Do not silently bypass a configured Passkey second factor when the
+      // feature itself is unavailable (for example WebAuthn was disabled).
+      const userInfo = user.getUserInfo();
+      if (
+        userInfo.other?.passkey_tfa_enabled &&
+        (await this.passkeyService.hasCredentials(user.guid))
+      ) {
+        throw new UnauthorizedException({
+          error:
+            'Passkey two-factor authentication is enabled for this account, but Passkey is currently unavailable. Please contact your administrator.',
+        });
+      }
+      return null;
+    }
+
+    const isClient = deviceInfo?.type === 'client';
+    const supported = isClient
+      ? methods.filter((method) => method !== TfaMethod.PASSKEY)
+      : methods;
+
+    if (supported.length === 0) {
+      throw new UnauthorizedException({
+        error:
+          'Passkey verification is required for this account, but the RustDesk client does not support Passkey. Please sign in via the web console or configure another two-factor method.',
+      });
+    }
+
+    return { methods, selected: supported[0], isClient };
+  }
+
+  /**
+   * Start the selected second factor and return the login response.
+   * For browsers the response also carries the full ordered method list so
+   * the login page can offer the other methods.
+   */
+  async initiate(
+    user: User,
+    requirement: MfaRequirement,
+  ): Promise<LoginResponse> {
+    return this.createChallenge(user, requirement);
+  }
+
+  /**
+   * Switch the pending login to another available method.
+   * The existing session proves the password step already succeeded.
+   */
+  async select(
+    secret: string,
+    method: TfaMethod,
+    deviceInfo?: DeviceInfoDto,
+  ): Promise<LoginResponse> {
+    const session = await this.loginSessionService.findByGuid(secret, {
+      used: false,
+      checkExpiry: true,
+    });
+
+    if (!session) {
+      throw new UnauthorizedException({
+        error: 'Login session expired or invalid, please log in again',
+      });
+    }
+
+    if (
+      session.method !== 'tfa' &&
+      session.method !== 'passkey_tfa' &&
+      session.method !== 'email'
+    ) {
+      throw new UnauthorizedException({
+        error: 'Login session is not a two-factor session',
+      });
+    }
+
+    const user = await this.authUserHelper.findByGuid(session.userGuid, {
+      withTfaSecret: true,
+      withPassword: true,
+    });
+
+    if (!user) {
+      throw new UnauthorizedException({ error: 'User does not exist' });
+    }
+
+    const requirement = await this.getRequirement(user, deviceInfo);
+    if (!requirement || !requirement.methods.includes(method)) {
+      throw new BadRequestException({
+        error: 'Two-factor authentication method is not available',
+      });
+    }
+
+    if (requirement.isClient && method === TfaMethod.PASSKEY) {
+      throw new BadRequestException({
+        error: 'Passkey verification is not supported by the RustDesk client',
+      });
+    }
+
+    return this.createChallenge(user, { ...requirement, selected: method });
+  }
+
+  /**
+   * Persist the user's preferred method order.
+   * Only methods currently available to the user are stored; the rest keep
+   * their default relative order.
+   */
+  async savePreference(
+    userGuid: string,
+    order: TfaMethod[],
+  ): Promise<{ message: string }> {
+    const user = await this.authUserHelper.findByGuid(userGuid, {
+      withTfaSecret: true,
+    });
+    if (!user) {
+      throw new NotFoundException('User does not exist');
+    }
+
+    const available = await this.getAvailableMethods(user);
+    const availableSet = new Set(available);
+    const normalized: TfaMethod[] = [];
+    for (const method of order) {
+      if (availableSet.has(method) && !normalized.includes(method)) {
+        normalized.push(method);
+      }
+    }
+    for (const method of DEFAULT_TFA_METHOD_ORDER) {
+      if (availableSet.has(method) && !normalized.includes(method)) {
+        normalized.push(method);
+      }
+    }
+
+    const userInfo = user.getUserInfo();
+    userInfo.other = userInfo.other || {};
+    userInfo.other.tfa_order = normalized;
+    user.setUserInfo(userInfo);
+    await this.userRepository.save(user);
+
+    this.logger.log(
+      `User ${logSafe(user.username)} updated 2FA preference: ${normalized.join(
+        ', ',
+      )}`,
+    );
+
+    return { message: 'Two-factor authentication preference updated' };
+  }
+
+  /**
+   * Available methods in the user's preferred order.
+   */
+  async getAvailableMethods(user: User): Promise<TfaMethod[]> {
+    const userInfo = user.getUserInfo();
+    const available: TfaMethod[] = [];
+
+    if (
+      userInfo.other?.passkey_tfa_enabled &&
+      (await this.passkeyService.hasCredentials(user.guid)) &&
+      (await this.webAuthnConfig.isEnabled())
+    ) {
+      available.push(TfaMethod.PASSKEY);
+    }
+    if (user.tfaSecret) {
+      available.push(TfaMethod.TOTP);
+    }
+    if (userInfo.email_verification && user.email) {
+      available.push(TfaMethod.EMAIL);
+    }
+
+    return this.applyPreference(user, available);
+  }
+
+  private applyPreference(user: User, available: TfaMethod[]): TfaMethod[] {
+    const stored: unknown = user.getUserInfo().other?.tfa_order;
+    const preference: TfaMethod[] = [];
+    if (Array.isArray(stored)) {
+      for (const value of stored) {
+        if (isTfaMethod(value)) {
+          preference.push(value);
+        }
+      }
+    }
+
+    const ordered: TfaMethod[] = [];
+    for (const method of [...preference, ...DEFAULT_TFA_METHOD_ORDER]) {
+      if (available.includes(method) && !ordered.includes(method)) {
+        ordered.push(method);
+      }
+    }
+    return ordered;
+  }
+
+  private async createChallenge(
+    user: User,
+    requirement: MfaRequirement,
+  ): Promise<LoginResponse> {
+    const { methods, selected, isClient } = requirement;
+    const buildUserPayload = (target: User) =>
+      this.authResponseHelper.buildUserPayload(target);
+
+    if (selected === TfaMethod.EMAIL) {
+      const response = await this.emailService.initiateEmailVerification(
+        user,
+        buildUserPayload,
+      );
+      if (!isClient) {
+        response.tfa_methods = methods;
+      }
+      this.logger.log(
+        `User ${logSafe(
+          user.username,
+        )} login requires email verification; available methods: ${methods.join(
+          ', ',
+        )}`,
+      );
+      return response;
+    }
+
+    const options =
+      selected === TfaMethod.PASSKEY
+        ? await this.passkeyService.buildPasskeyTfaOptions(user)
+        : null;
+
+    const session = await this.loginSessionService.createSession({
+      userGuid: user.guid,
+      // A passkey_tfa session keeps the WebAuthn challenge; TOTP uses a
+      // plain tfa session and the same TOTP handler accepts both.
+      method: options ? 'passkey_tfa' : 'tfa',
+      code: options?.challenge,
+      expiryMinutes: TFA_LOGIN_SESSION_EXPIRY_MINUTES,
+      deleteExisting: true,
+    });
+
+    const response: LoginResponse = {
+      type: selected === TfaMethod.PASSKEY ? 'passkey_check' : 'email_check',
+      secret: session.guid,
+      user: buildUserPayload(user),
+      ...(isClient ? {} : { tfa_methods: methods }),
+    };
+
+    if (selected === TfaMethod.PASSKEY && options) {
+      response.passkey_options = options;
+    }
+    if (selected === TfaMethod.TOTP) {
+      response.tfa_type = 'tfa_check';
+    }
+
+    this.logger.log(
+      `User ${logSafe(
+        user.username,
+      )} login requires ${selected} two-factor authentication; available methods: ${methods.join(
+        ', ',
+      )}`,
+    );
+
+    return response;
+  }
+}

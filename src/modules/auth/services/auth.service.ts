@@ -24,7 +24,7 @@ import { JwtPayload } from '../../../common/services/token.service';
 import { AuthTfaService } from './auth-tfa.service';
 import { AuthEmailService } from './auth-email.service';
 import { AuthDeviceService } from './auth-device.service';
-import { AuthPasskeyService } from './auth-passkey.service';
+import { AuthMfaService } from './auth-mfa.service';
 import { LdapService } from '../../ldap/ldap.service';
 import { UserGroupService } from '../../user-group/user-group.service';
 import { AuthUserHelper } from './auth-user.helper';
@@ -54,7 +54,7 @@ export class AuthService {
     private readonly tfaService: AuthTfaService,
     private readonly emailAuthService: AuthEmailService,
     private readonly deviceService: AuthDeviceService,
-    private readonly passkeyService: AuthPasskeyService,
+    private readonly mfaService: AuthMfaService,
     private readonly ldapService: LdapService,
     private readonly userGroupService: UserGroupService,
     private readonly authUserHelper: AuthUserHelper,
@@ -313,36 +313,12 @@ export class AuthService {
     const buildPayload = (u: User) =>
       this.authResponseHelper.buildUserPayload(u);
 
-    if (userInfo?.email_verification && user.email) {
-      return this.emailAuthService.initiateEmailVerification(
-        user,
-        buildPayload,
-      );
+    const requirement = await this.mfaService.getRequirement(user, deviceInfo);
+    if (requirement) {
+      return this.mfaService.initiate(user, requirement);
     }
 
-    if (userInfo?.other?.passkey_tfa_enabled) {
-      const hasPasskey = await this.passkeyService.hasCredentials(user.guid);
-      if (hasPasskey) {
-        // The native RustDesk client has no WebAuthn support. When TOTP fallback
-        // is unavailable, fail with an actionable message instead of returning
-        // `passkey_check`, which the client can only render as a generic error.
-        if (deviceInfo?.type === 'client') {
-          const fallbackAvailable =
-            await this.passkeyService.isTotpFallbackAvailable(user);
-          if (!fallbackAvailable) {
-            throw new UnauthorizedException({
-              error:
-                'Passkey verification is required for this account, but the RustDesk client does not support Passkey. Please sign in via the web console or contact your administrator.',
-            });
-          }
-        }
-        return this.passkeyService.initiatePasskeyTfa(user, buildPayload);
-      }
-    }
-
-    if (user.tfaSecret) {
-      return this.tfaService.initiateTfaLogin(user, buildPayload);
-    } else if (userInfo?.other?.tfa_enforce) {
+    if (userInfo?.other?.tfa_enforce) {
       return {
         type: 'enforce_tfa',
         user: buildPayload(user),

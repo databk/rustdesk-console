@@ -34,7 +34,7 @@ import { AuthTokenService } from './auth-token.service';
 import { AuthDeviceService } from './auth-device.service';
 import { LoginSessionService } from './login-session.service';
 import { AuthUserHelper } from './auth-user.helper';
-import { AuthResponseHelper, UserPayload } from './auth-response.helper';
+import { AuthResponseHelper } from './auth-response.helper';
 import { AuthLoginHelper, LoginContext } from './auth-login.helper';
 
 @Injectable()
@@ -369,31 +369,16 @@ export class AuthPasskeyService {
   // ==================== Two-factor authentication ====================
 
   /**
-   * Whether TOTP can be used as a fallback for Passkey two-factor authentication.
-   * Requires both a configured TOTP secret and the administrator setting to be on.
-   */
-  async isTotpFallbackAvailable(user: User): Promise<boolean> {
-    if (!user.tfaSecret) return false;
-    return this.configService.isPasskeyTfaTotpFallbackEnabled();
-  }
-
-  /**
-   * Initiate Passkey two-factor authentication
-   * Called after password verification succeeds; generates authentication options and returns them to the client
-   *
-   * When the user also has TOTP configured and the administrator allows fallback,
-   * the response uses the RustDesk-client-compatible `email_check` / `tfa_check`
-   * shape and carries `passkey_options` as an extension. Browsers can still use
-   * Passkey, while the native RustDesk client shows its TOTP code dialog.
+   * Build Passkey authentication options for two-factor authentication.
+   * The caller owns the login session so a single session can also be used
+   * for TOTP when the user prefers or switches to it.
    *
    * @param user User who has passed password verification
-   * @param buildUserPayload Callback that builds the user info payload
-   * @returns Login response containing the session identifier and authentication options
+   * @returns Authentication options for the browser to call navigator.credentials.get()
    */
-  async initiatePasskeyTfa(
+  async buildPasskeyTfaOptions(
     user: User,
-    buildUserPayload: (user: User) => UserPayload,
-  ): Promise<LoginResponse> {
+  ): Promise<PublicKeyCredentialRequestOptionsJSON> {
     const config = await this.configService.getConfig();
     if (!config.enabled) {
       throw new BadRequestException({
@@ -412,7 +397,7 @@ export class AuthPasskeyService {
       });
     }
 
-    const options = await generateAuthenticationOptions({
+    return generateAuthenticationOptions({
       rpID: config.rpId,
       allowCredentials: credentials.map((cred) => ({
         id: cred.credentialId,
@@ -422,35 +407,6 @@ export class AuthPasskeyService {
       })),
       userVerification: 'preferred',
     });
-
-    const totpFallbackAvailable = await this.isTotpFallbackAvailable(user);
-
-    const session = await this.loginSessionService.createSession({
-      userGuid: user.guid,
-      method: 'passkey_tfa',
-      code: options.challenge,
-      deleteExisting: true,
-    });
-
-    this.logger.log(
-      `User ${user.username} login requires Passkey two-factor authentication${
-        totpFallbackAvailable ? ' (TOTP fallback available)' : ''
-      }`,
-    );
-
-    const response: LoginResponse = {
-      type: totpFallbackAvailable ? 'email_check' : 'passkey_check',
-      secret: session.guid,
-      passkey_options: options,
-      tfa_fallback_available: totpFallbackAvailable,
-      user: buildUserPayload(user),
-    };
-
-    if (totpFallbackAvailable) {
-      response.tfa_type = 'tfa_check';
-    }
-
-    return response;
   }
 
   // ==================== Credential management ====================

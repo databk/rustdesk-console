@@ -14,6 +14,7 @@ import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './services';
 import { AuthTfaService } from './services/auth-tfa.service';
 import { AuthPasskeyService } from './services/auth-passkey.service';
+import { AuthMfaService } from './services/auth-mfa.service';
 import { AuthTokenService } from './services/auth-token.service';
 import {
   LoginDto,
@@ -22,6 +23,8 @@ import {
   SetupTfaDto,
   VerifyTfaDto,
   DisableTfaDto,
+  SelectTfaMethodDto,
+  UpdateTfaPreferenceDto,
 } from './dto/auth.dto';
 import {
   VerifyPasskeyRegistrationDto,
@@ -43,6 +46,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly tfaService: AuthTfaService,
+    private readonly mfaService: AuthMfaService,
     private readonly passkeyService: AuthPasskeyService,
     private readonly tokenService: AuthTokenService,
     private readonly auditService: RbacAuditService,
@@ -132,6 +136,26 @@ export class AuthController {
     @Body() dto: DisableTfaDto,
   ) {
     return this.tfaService.disableTfa(userId, dto.code);
+  }
+
+  // ==================== Unified 2FA methods ====================
+
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Post('2fa/select')
+  @HttpCode(HttpStatus.OK)
+  async selectTfaMethod(@Body() dto: SelectTfaMethodDto) {
+    return this.mfaService.select(dto.secret, dto.method, dto.deviceInfo);
+  }
+
+  @Post('2fa/preference')
+  @ConsoleAuditAction('auth.2fa.preference', { targetGuidActor: true })
+  @HttpCode(HttpStatus.OK)
+  async updateTfaPreference(
+    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateTfaPreferenceDto,
+  ) {
+    return this.mfaService.savePreference(userId, dto.order);
   }
 
   // ==================== Passkey registration ====================

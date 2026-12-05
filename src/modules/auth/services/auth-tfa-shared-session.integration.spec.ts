@@ -22,7 +22,7 @@ jest.mock('uuid', () => {
   return { v4: cryptoModule.randomUUID };
 });
 
-describe('TFA fallback from a Passkey TFA session', () => {
+describe('TOTP verification with a Passkey 2FA session', () => {
   let dataSource: DataSource;
   let userRepository: Repository<User>;
   let sessionRepository: Repository<LoginSession>;
