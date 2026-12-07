@@ -3,7 +3,10 @@ import { DataSource, Repository } from 'typeorm';
 import { SystemSetting } from '../settings/entities/system-setting.entity';
 import type { GeneralSettingsService } from '../settings/services/general-settings.service';
 import { UpdateWebClientSettingsDto } from './dto/web-client-settings.dto';
-import { WebClientSettingsService } from './web-client-settings.service';
+import {
+  parseAndValidateIceServers,
+  WebClientSettingsService,
+} from './web-client-settings.service';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
 
@@ -60,6 +63,7 @@ describe('WebClientSettingsService', () => {
     );
     await expect(service.getActiveConfig()).resolves.toEqual({
       enabled: false,
+      webrtcEnabled: false,
     });
   });
 
@@ -345,6 +349,115 @@ describe('WebClientSettingsService', () => {
       idServerUrl: 'ws://hbbs-v2:21118',
       allowedOrigin: 'https://panel2.example.com',
     });
+  });
+
+  it('persists webrtcEnabled (default false) and validated sensitive iceServers', async () => {
+    expect(parseAndValidateIceServers('')).toEqual({
+      valid: true,
+      servers: [],
+      canonicalText: '',
+    });
+    expect(
+      parseAndValidateIceServers(
+        'stun:stun.example.com:3478\nturn:turn.example.com:3478?transport=tcp user pass',
+      ),
+    ).toEqual({
+      valid: true,
+      servers: [
+        { urls: 'stun:stun.example.com:3478' },
+        {
+          urls: 'turn:turn.example.com:3478?transport=tcp',
+          username: 'user',
+          credential: 'pass',
+        },
+      ],
+      canonicalText:
+        'stun:stun.example.com:3478\nturn:turn.example.com:3478?transport=tcp user pass',
+    });
+    expect(
+      parseAndValidateIceServers('https://not-ice.example.com').valid,
+    ).toBe(false);
+    // Reject Chrome-incompatible URLs, ports, paths, and bare/incomplete TURN.
+    for (const bad of [
+      'stun://stun.example.com:3478',
+      'stuns:stun.example.com:5349',
+      'stuns:[2001:db8::1]:5349',
+      'stun:.:3478',
+      'stun:example..com:3478',
+      'stun:192.0.2.1.:3478',
+      'turn:turn.example.com:3478',
+      'turn:turn.example.com:3478 alice',
+      'turns:turn.example.com:5349',
+      'stun:stun.example.com:3478 alice secret',
+      'stun:example.com:99999',
+      'stun:example.com:0',
+      'stun:example.com:abc',
+      'stun:example.com/path',
+      'stun:999.0.0.1:3478',
+      'stun:1.2:3478',
+      'stun:[bad:::1]:3478',
+      'stun:[2001:db8::1]:99999',
+      'stun:example.com:3478:extra',
+      'stun:user@example.com:3478',
+      'turn:turn.example.com:3478?transport=sctp alice secret',
+      'turn:turn.example.com:3478 alice\x00 pass',
+    ]) {
+      expect({ bad, valid: parseAndValidateIceServers(bad).valid }).toEqual({
+        bad,
+        valid: false,
+      });
+    }
+    // Accept RFC 7064 / 7065 IPv4, IPv6, DNS (including FQDN root dot), and credentialed TURN entries.
+    expect(
+      parseAndValidateIceServers(
+        [
+          'stun:stun.example.com',
+          'stun:stun.example.com.:3478',
+          'stun:192.0.2.1:3478',
+          'stun:[2001:db8::1]:3478',
+          'turn:turn.example.com:3478?transport=udp alice secret',
+          'turns:[2001:db8::1]:5349?transport=tcp bob pass123',
+        ].join('\n'),
+      ).valid,
+    ).toBe(true);
+
+    const saved = await service.updateSettings({
+      ...valid,
+      webrtcEnabled: true,
+      iceServers:
+        '  stun:stun.example.com:3478  \n  turn:turn.example.com:3478 alice secret123  ',
+    });
+    expect(saved.webrtcEnabled).toBe(true);
+    expect(saved.iceServers).toBe(
+      'stun:stun.example.com:3478\nturn:turn.example.com:3478 alice secret123',
+    );
+    const iceRow = await repository.findOne({
+      where: { key: 'webClient.iceServers' },
+    });
+    expect(iceRow?.isSensitive).toBe(true);
+
+    await expect(
+      service.updateSettings({
+        ...valid,
+        webrtcEnabled: true,
+        iceServers: 'http://bad-scheme.example.com:3478',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    // Malformed ICE entries are also rejected when Web Client master switch is disabled.
+    await expect(
+      service.updateSettings({
+        enabled: false,
+        webrtcEnabled: true,
+        iceServers: 'turn:turn.example.com:3478 useronly',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.updateSettings({
+        enabled: false,
+        iceServers: 'stun://bad.example.com:3478',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

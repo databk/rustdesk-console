@@ -11,6 +11,7 @@ import {
   resolveWebClientSettings,
   WebClientSettingsService,
   type ActiveWebClientSettings,
+  type IceServerConfig,
   type ValidatedWebClientConfig,
   type WebClientSettings,
 } from './web-client-settings.service';
@@ -21,6 +22,8 @@ export type WebClientConfiguration =
       enabled: true;
       serverPublicKey: string;
       gatewayPath: '/api/web-client/socket';
+      webrtcEnabled: boolean;
+      iceServers?: IceServerConfig[];
     };
 
 type WebClientState =
@@ -190,11 +193,20 @@ export class WebClientService implements OnModuleInit, OnModuleDestroy {
   getConfiguration(): WebClientConfiguration {
     if (this.state.kind === 'invalid') return this.unavailable();
     if (this.state.kind === 'disabled') return { enabled: false };
+    const { serverPublicKey, webrtcEnabled, iceServers } = this.state.config;
     return {
       enabled: true,
-      serverPublicKey: this.state.config.serverPublicKey,
+      serverPublicKey,
       gatewayPath: '/api/web-client/socket',
+      webrtcEnabled,
+      // Only transmit TURN/STUN credentials to authorized clients when WebRTC
+      // P2P acceleration is explicitly enabled by the administrator.
+      ...(webrtcEnabled && iceServers.length > 0 ? { iceServers } : {}),
     };
+  }
+
+  isWebRtcEnabled(): boolean {
+    return this.state.kind === 'enabled' && this.state.config.webrtcEnabled;
   }
 
   getAllowedOrigins(): ReadonlySet<string> {

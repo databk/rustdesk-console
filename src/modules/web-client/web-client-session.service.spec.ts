@@ -7,7 +7,15 @@ import {
 } from '@nestjs/common';
 import { WebClientService } from './web-client.service';
 import type { WebClientSettingsService } from './web-client-settings.service';
-import { WebClientAuthorizationService } from './web-client-authorization.service';
+import {
+  WebClientAuthorizationService,
+  type WebClientActor,
+} from './web-client-authorization.service';
+import { WebClientController } from './web-client.controller';
+import { DeviceThrottlerGuard } from '../../common/guards/device-throttler.guard';
+import { Reflector } from '@nestjs/core';
+import { ThrottlerStorageService } from '@nestjs/throttler';
+import type { ExecutionContext } from '@nestjs/common';
 import { WebClientSessionService } from './web-client-session.service';
 import { RbacAuditService } from '../rbac/services/rbac-audit.service';
 import {
@@ -41,6 +49,8 @@ describe('WebClientSessionService 票据、撤权和来源审计', () => {
     config = new WebClientService({
       getActiveConfig: () => ({
         enabled: configuration.WEB_CLIENT_ENABLED === 'true',
+        webrtcEnabled: configuration.WEB_CLIENT_WEBRTC_ENABLED === 'true',
+        iceServers: configuration.WEB_CLIENT_ICE_SERVERS || undefined,
         idServerUrl: configuration.WEB_CLIENT_ID_SERVER_URL || undefined,
         relayServerUrl: configuration.WEB_CLIENT_RELAY_SERVER_URL || undefined,
         serverPublicKey:
@@ -631,6 +641,309 @@ describe('WebClientSessionService 票据、撤权和来源审计', () => {
         }),
       }),
     );
+  });
+
+  it('WebRTC P2P 生命周期：限制仅桌面会话、防并发重复审计、吊销未用 relay 票据、超时回收僵尸会话，且禁用网关立即 403', async () => {
+    configuration.WEB_CLIENT_WEBRTC_ENABLED = 'true';
+    await config.refresh();
+
+    // 1. Desktop session gets webrtcEnabled=true; child file session stays webrtcEnabled=false.
+    const grant = await service.create(actor, '123456789');
+    const rdvClaim = await service.consumeTicket(grant.tickets.rendezvous);
+    expect(rdvClaim.webrtcEnabled).toBe(true);
+    service.bindRelay(
+      grant.sessionGuid,
+      'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
+    );
+    // Cannot open WebRTC before signaling occurred.
+    await expect(
+      service.markWebRtcOpen(actor, grant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    service.markWebRtcSignaled(grant.sessionGuid);
+
+    // 2. Concurrent markWebRtcOpen calls audit webrtc_open only once (no TOCTOU duplicate)
+    //    and revoke the unused relay ticket so no parallel relay socket can be opened later.
+    let resolveAudit!: () => void;
+    let notifyAuditCalled!: () => void;
+    const auditCalled = new Promise<void>((resolve) => {
+      notifyAuditCalled = resolve;
+    });
+    audit.record.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAudit = () => resolve({});
+          notifyAuditCalled();
+        }),
+    );
+    const openA = service.markWebRtcOpen(actor, grant.sessionGuid);
+    const openB = service.markWebRtcOpen(actor, grant.sessionGuid);
+    await auditCalled;
+    resolveAudit();
+    await expect(Promise.all([openA, openB])).resolves.toEqual([
+      { active: true },
+      { active: true },
+    ]);
+    const webrtcOpenAudits = audit.record.mock.calls.filter(
+      (call) =>
+        (call[0] as { afterState?: { event?: string; source?: string } })
+          ?.afterState?.event === 'webrtc_open',
+    );
+    expect(webrtcOpenAudits).toHaveLength(1);
+    expect(
+      (webrtcOpenAudits[0][0] as { afterState?: { source?: string } })
+        ?.afterState?.source,
+    ).toBe('browser');
+    const serverTakeoverAudits = audit.record.mock.calls.filter(
+      (call) =>
+        (call[0] as { afterState?: { event?: string; source?: string } })
+          ?.afterState?.event === 'webrtc_takeover_accepted',
+    );
+    expect(serverTakeoverAudits).toHaveLength(1);
+    expect(
+      (
+        serverTakeoverAudits[0][0] as {
+          afterState?: { source?: string; revokedTicketCount?: number };
+        }
+      )?.afterState,
+    ).toMatchObject({
+      source: 'server',
+      revokedTicketCount: 1,
+    });
+    await expect(
+      service.consumeTicket(grant.tickets.relay),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    // Late relay claim after P2P takeover returns false quietly without harming the P2P grant.
+    await expect(service.markRelayOpen(grant.sessionGuid)).resolves.toBe(false);
+    await expect(
+      service.checkActive(actor, grant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+
+    // Relay closed during gateway_open audit await must NOT reopen relayState.
+    const auditRaceGrant = await service.create(actor, '123456789');
+    service.bindRelay(
+      auditRaceGrant.sessionGuid,
+      'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+    );
+    service.markWebRtcSignaled(auditRaceGrant.sessionGuid);
+    let finishRelayAudit!: () => void;
+    let notifyRelayAudit!: () => void;
+    const relayAuditStarted = new Promise<void>((resolve) => {
+      notifyRelayAudit = resolve;
+    });
+    audit.record.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRelayAudit = () => resolve({});
+          notifyRelayAudit();
+        }),
+    );
+    const pendingRelayOpen = service.markRelayOpen(auditRaceGrant.sessionGuid);
+    await relayAuditStarted;
+    service.markRelayClosed(auditRaceGrant.sessionGuid);
+    finishRelayAudit();
+    await expect(pendingRelayOpen).resolves.toBe(false);
+    await expect(
+      service.checkActive(actor, auditRaceGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await service.end(actor, auditRaceGrant.sessionGuid);
+
+    // 3. File session created under active P2P desktop must NOT have webrtcEnabled.
+    const fileGrant = await service.create(
+      actor,
+      '123456789',
+      'file',
+      grant.sessionGuid,
+    );
+    const fileClaim = await service.consumeTicket(fileGrant.tickets.rendezvous);
+    expect(fileClaim.webrtcEnabled).toBe(false);
+    await expect(
+      service.markWebRtcOpen(actor, fileGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // 4. IDOR / JTI mismatch on checkActive & markWebRtcOpen rejected with 403.
+    await expect(
+      service.checkActive(
+        { id: 'other', jti: 'session-jti' },
+        grant.sessionGuid,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.checkActive(
+        { id: 'operator', jti: 'other-jti' },
+        grant.sessionGuid,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // 5. Polling refreshes webrtcLastPollAt; missing polls >= 60s reaps zombie WebRTC session
+    //    even if an old backup relay socket is still attached (and closes that socket).
+    const attachedRelayClose = jest.fn();
+    service.attach(grant.sessionGuid, attachedRelayClose);
+    jest.advanceTimersByTime(45_000);
+    await expect(
+      service.checkActive(actor, grant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+    expect(attachedRelayClose).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(65_000);
+    await service.revalidateSessions();
+    expect(attachedRelayClose).toHaveBeenCalledWith('client_closed');
+    await expect(
+      service.checkActive(actor, grant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // 6. Post-signaling open window (>45s) prevents late self-promotion after fallback to relay,
+    //    and an orphaned grant whose relay closed early is deterministically reaped after 45s.
+    const lateGrant = await service.create(actor, '123456789');
+    service.bindRelay(
+      lateGrant.sessionGuid,
+      'cccccccc-cccc-4ccc-cccc-cccccccccccc',
+    );
+    service.markWebRtcSignaled(lateGrant.sessionGuid);
+    expect(service.canSurviveRelayClose(lateGrant.sessionGuid)).toBe(true);
+    service.markRelayClosed(lateGrant.sessionGuid);
+    jest.advanceTimersByTime(50_000);
+    expect(service.canSurviveRelayClose(lateGrant.sessionGuid)).toBe(false);
+    await expect(
+      service.markWebRtcOpen(actor, lateGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await service.revalidateSessions();
+    await expect(
+      service.checkActive(actor, lateGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // 7. NAT-shared status polling: 32 concurrent sessions x 4 polls/min (128 req)
+    //    from the same IP pass the real DeviceThrottlerGuard + checkActive without 429,
+    //    while 1 abusive session hammering >20/min gets 429 without affecting siblings.
+    const storage = new ThrottlerStorageService();
+    const reflector = new Reflector();
+    const guard = new DeviceThrottlerGuard(
+      { throttlers: [{ name: 'default', ttl: 60_000, limit: 100 }] },
+      storage,
+      reflector,
+    );
+    await guard.onModuleInit();
+    const makeCtx = (guid: string): ExecutionContext =>
+      ({
+        getHandler: () => WebClientController.prototype.checkSessionStatus,
+        getClass: () => WebClientController,
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'GET',
+            ip: '203.0.113.10',
+            route: { path: '/api/web-client/sessions/:guid/status' },
+            params: { guid },
+          }),
+          getResponse: () => ({ header: jest.fn() }),
+        }),
+      }) as unknown as ExecutionContext;
+    const natSessions: Array<{ actor: WebClientActor; guid: string }> = [];
+    for (let i = 0; i < 32; i += 1) {
+      const a: WebClientActor = { id: `nat-user-${i}`, jti: `nat-jti-${i}` };
+      const g = await service.create(a, '123456789');
+      service.bindRelay(
+        g.sessionGuid,
+        `11111111-1111-4111-8111-${String(i).padStart(12, '0')}`,
+      );
+      service.markWebRtcSignaled(g.sessionGuid);
+      await service.markWebRtcOpen(a, g.sessionGuid);
+      natSessions.push({ actor: a, guid: g.sessionGuid });
+    }
+    for (let round = 0; round < 4; round += 1) {
+      for (const s of natSessions) {
+        await expect(guard.canActivate(makeCtx(s.guid))).resolves.toBe(true);
+        await expect(service.checkActive(s.actor, s.guid)).resolves.toEqual({
+          active: true,
+          transport: 'webrtc',
+        });
+      }
+    }
+    // Single abusive session hits 429 after 20 polls in 60s; sibling stays unaffected.
+    const noisy = natSessions[0];
+    const sibling = natSessions[1];
+    for (let i = 4; i < 20; i += 1) {
+      await expect(
+        service.checkActive(noisy.actor, noisy.guid),
+      ).resolves.toEqual({ active: true, transport: 'webrtc' });
+    }
+    await expect(
+      service.checkActive(noisy.actor, noisy.guid),
+    ).rejects.toMatchObject({ status: 429 });
+    await expect(
+      service.checkActive(sibling.actor, sibling.guid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+    for (const s of natSessions) {
+      await service.end(s.actor, s.guid);
+    }
+    storage.onApplicationShutdown();
+
+    // 8. Narrow config-change revocation scope:
+    //    - Updating ICE servers keeps both pure Relay and active P2P sessions alive.
+    //    - Disabling WebRTC revokes active/signaled P2P sessions while keeping pure Relay alive.
+    //    - Disabling master Web Client revokes all sessions with 403 on the very first poll.
+    const relayOnlyGrant = await service.create(actor, '123456789');
+    service.bindRelay(
+      relayOnlyGrant.sessionGuid,
+      'eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee',
+    );
+    await service.markRelayOpen(relayOnlyGrant.sessionGuid);
+    const p2pGrant = await service.create(actor, '123456789');
+    service.bindRelay(
+      p2pGrant.sessionGuid,
+      'dddddddd-dddd-4ddd-dddd-dddddddddddd',
+    );
+    service.markWebRtcSignaled(p2pGrant.sessionGuid);
+    await service.markWebRtcOpen(actor, p2pGrant.sessionGuid);
+
+    configuration.WEB_CLIENT_ICE_SERVERS = 'stun:stun.cloudflare.com:3478';
+    await config.refresh();
+    await expect(
+      service.checkActive(actor, relayOnlyGrant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'relay' });
+    await expect(
+      service.checkActive(actor, p2pGrant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'webrtc' });
+
+    configuration.WEB_CLIENT_WEBRTC_ENABLED = 'false';
+    await config.refresh();
+    await expect(
+      service.checkActive(actor, relayOnlyGrant.sessionGuid),
+    ).resolves.toEqual({ active: true, transport: 'relay' });
+    await expect(
+      service.checkActive(actor, p2pGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    // 9. Recheck WebRTC enablement at the post-audit takeover commit boundary:
+    //    disabling WebRTC while takeover audit persistence is in flight rejects and closes the grant.
+    configuration.WEB_CLIENT_ENABLED = 'true';
+    configuration.WEB_CLIENT_WEBRTC_ENABLED = 'true';
+    await config.refresh();
+    const rollbackGrant = await service.create(actor, '123456789');
+    service.bindRelay(
+      rollbackGrant.sessionGuid,
+      'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    );
+    service.markWebRtcSignaled(rollbackGrant.sessionGuid);
+    let releaseTakeoverAudit!: () => void;
+    const takeoverAuditStarted = new Promise<void>((resolve) => {
+      audit.record.mockImplementationOnce(async () => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseTakeoverAudit = done;
+        });
+      });
+    });
+    const pendingTakeover = service.markWebRtcOpen(
+      actor,
+      rollbackGrant.sessionGuid,
+    );
+    await takeoverAuditStarted;
+    configuration.WEB_CLIENT_WEBRTC_ENABLED = 'false';
+    await config.refresh();
+    releaseTakeoverAudit();
+    await expect(pendingTakeover).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.checkActive(actor, rollbackGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 

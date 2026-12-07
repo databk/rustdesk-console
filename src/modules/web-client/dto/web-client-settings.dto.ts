@@ -1,6 +1,7 @@
 import { IsBoolean, IsString, MaxLength, ValidateIf } from 'class-validator';
 
 const MAX_SETTING_FIELD_LENGTH = 2048;
+const MAX_ICE_SERVERS_FIELD_LENGTH = 8192;
 
 /** Validate a field whenever it is present (rejecting `null` with HTTP 400). */
 const isDefined = (_obj: unknown, value: unknown): boolean =>
@@ -16,6 +17,15 @@ export class UpdateWebClientSettingsDto {
   @ValidateIf(isDefined)
   @IsBoolean()
   enabled?: boolean;
+
+  @ValidateIf(isDefined)
+  @IsBoolean()
+  webrtcEnabled?: boolean;
+
+  @ValidateIf(isDefined)
+  @IsString()
+  @MaxLength(MAX_ICE_SERVERS_FIELD_LENGTH)
+  iceServers?: string;
 
   @ValidateIf(isDefined)
   @IsString()

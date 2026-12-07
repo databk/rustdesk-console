@@ -37,7 +37,11 @@ export interface GatewayClaim {
   phase: 'rendezvous' | 'relay';
   relayUuid?: string;
   serverPublicKey: string;
+  webrtcEnabled: boolean;
 }
+type RelayBranchState = 'idle' | 'open' | 'closed';
+type WebRtcBranchState = 'disabled' | 'idle' | 'signaled' | 'active';
+
 interface Session {
   guid: string;
   actor: WebClientActor;
@@ -49,19 +53,31 @@ interface Session {
   expiresAt: number;
   profileIdentity: string;
   serverPublicKey: string;
+  webrtcEnabled: boolean;
   relayUuid?: string;
+  relayState: RelayBranchState;
+  webrtcState: WebRtcBranchState;
+  webrtcSignaledAt?: number;
+  webrtcLastPollAt?: number;
+  webrtcOpenInFlight?: Promise<{ active: true }>;
   active: boolean;
   ticketHashes: string[];
   sockets: Set<(reason?: string) => void>;
   reports: number;
   reportWindow: number;
   windowReports: number;
+  statusPollWindow: number;
+  statusPollCount: number;
 }
 interface Ticket {
   sessionGuid: string;
   phase: GatewayClaim['phase'];
   expiresAt: number;
 }
+
+const WEBRTC_OPEN_WINDOW_MS = 45_000;
+const WEBRTC_POLL_STALE_MS = 60_000;
+const MAX_STATUS_POLLS_PER_MINUTE = 20;
 
 const TERMINATION_REASONS = new Set([
   'cancelled',
@@ -162,6 +178,8 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
         loginExpiry,
         parent?.expiresAt ?? Infinity,
       );
+      const webrtcEnabled =
+        kind === 'desktop' && Boolean(configuration.webrtcEnabled);
       const session: Session = {
         guid,
         actor: { id: actor.id, jti: actor.jti },
@@ -173,12 +191,17 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
         expiresAt,
         profileIdentity,
         serverPublicKey: configuration.serverPublicKey,
+        webrtcEnabled,
+        relayState: 'idle',
+        webrtcState: webrtcEnabled ? 'idle' : 'disabled',
         active: false,
         ticketHashes: [],
         sockets: new Set(),
         reports: 0,
         reportWindow: now,
         windowReports: 0,
+        statusPollWindow: now,
+        statusPollCount: 0,
       };
       // 准许审计失败时不签发可使用的票据。
       await this.record(session, 'request_allowed', 'server');
@@ -187,6 +210,7 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
         this.pendingTimeouts.size ||
         verificationEpoch !== this.verificationEpoch ||
         profileIdentity !== this.profileIdentity() ||
+        (session.webrtcEnabled && !this.configuration.isWebRtcEnabled()) ||
         expiresAt <= Date.now() ||
         (parent && this.sessions.get(parent.guid) !== parent)
       )
@@ -303,6 +327,7 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
       phase: ticket.phase,
       ...(session.relayUuid ? { relayUuid: session.relayUuid } : {}),
       serverPublicKey: session.serverPublicKey,
+      webrtcEnabled: session.webrtcEnabled,
     };
   }
 
@@ -321,6 +346,168 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
     session.relayUuid = uuid;
   }
 
+  markWebRtcSignaled(sessionGuid: string): void {
+    const session = this.current(sessionGuid);
+    if (
+      session.kind !== 'desktop' ||
+      !session.webrtcEnabled ||
+      !this.configuration.isWebRtcEnabled()
+    ) {
+      throw new ForbiddenException('WebRTC is disabled');
+    }
+    session.webrtcState = 'signaled';
+    session.webrtcSignaledAt = Date.now();
+  }
+
+  isWebRtcActive(sessionGuid: string): boolean {
+    return this.sessions.get(sessionGuid)?.webrtcState === 'active';
+  }
+
+  /**
+   * Returns true when a closing/failed relay branch must NOT revoke the whole
+   * session grant — either because WebRTC P2P is already active, or because
+   * valid WebRTC signaling completed and P2P takeover is still within its
+   * bounded competition window.
+   */
+  canSurviveRelayClose(sessionGuid: string): boolean {
+    const session = this.sessions.get(sessionGuid);
+    if (!session) return false;
+    if (session.webrtcState === 'active') return true;
+    return (
+      session.kind === 'desktop' &&
+      session.webrtcEnabled &&
+      session.webrtcState === 'signaled' &&
+      session.webrtcSignaledAt !== undefined &&
+      Date.now() - session.webrtcSignaledAt <= WEBRTC_OPEN_WINDOW_MS &&
+      this.configuration.isWebRtcEnabled()
+    );
+  }
+
+  /**
+   * Retires only the relay transport branch while keeping the grant alive for
+   * an active or in-flight WebRTC P2P branch.
+   */
+  markRelayClosed(sessionGuid: string): void {
+    const session = this.sessions.get(sessionGuid);
+    if (!session) return;
+    session.relayState = 'closed';
+    if (session.webrtcState !== 'active') {
+      session.active = false;
+    }
+  }
+
+  async markWebRtcOpen(
+    actor: WebClientActor,
+    sessionGuid: string,
+  ): Promise<{ active: true }> {
+    const session = this.owned(sessionGuid, actor);
+    await this.ensureValid(sessionGuid);
+    this.assertCurrent(session);
+    if (
+      session.kind !== 'desktop' ||
+      !session.webrtcEnabled ||
+      (session.webrtcState !== 'signaled' &&
+        session.webrtcState !== 'active') ||
+      !session.relayUuid
+    ) {
+      throw new ForbiddenException('Invalid WebRTC lifecycle');
+    }
+    if (session.webrtcState === 'active') {
+      session.webrtcLastPollAt = Date.now();
+      return { active: true };
+    }
+    if (!this.configuration.isWebRtcEnabled()) {
+      throw new ForbiddenException('WebRTC is disabled');
+    }
+    if (
+      !session.webrtcSignaledAt ||
+      Date.now() - session.webrtcSignaledAt > WEBRTC_OPEN_WINDOW_MS
+    ) {
+      throw new ForbiddenException('WebRTC signaling window expired');
+    }
+    if (session.webrtcOpenInFlight) {
+      return session.webrtcOpenInFlight;
+    }
+    const openPromise = (async (): Promise<{ active: true }> => {
+      // Revoke unused relay/rendezvous tickets before recording server-side
+      // takeover acceptance so no parallel relay channel can be opened later.
+      let revokedTicketCount = 0;
+      for (const hash of session.ticketHashes) {
+        if (this.tickets.delete(hash)) revokedTicketCount += 1;
+      }
+      session.ticketHashes.length = 0;
+      try {
+        // Distinguish browser-reported DataChannel takeover (`source: browser`)
+        // from the server-verified action of accepting takeover & revoking
+        // backup tickets (`source: server`).
+        await this.record(session, 'webrtc_open', 'browser');
+        await this.record(session, 'webrtc_takeover_accepted', 'server', {
+          revokedTicketCount,
+        });
+      } catch {
+        await this.closeGrant(sessionGuid, 'audit_unavailable');
+        throw new ServiceUnavailableException(
+          'Web client audit is unavailable',
+        );
+      }
+      this.assertCurrent(session);
+      if (
+        !this.configuration.isWebRtcEnabled() ||
+        !session.webrtcSignaledAt ||
+        Date.now() - session.webrtcSignaledAt > WEBRTC_OPEN_WINDOW_MS
+      ) {
+        await this.closeGrant(sessionGuid, 'authorization_revoked');
+        throw new ForbiddenException('WebRTC takeover is no longer permitted');
+      }
+      session.webrtcState = 'active';
+      session.webrtcLastPollAt = Date.now();
+      session.active = true;
+      return { active: true };
+    })();
+    session.webrtcOpenInFlight = openPromise;
+    try {
+      return await openPromise;
+    } finally {
+      if (session.webrtcOpenInFlight === openPromise) {
+        session.webrtcOpenInFlight = undefined;
+      }
+    }
+  }
+
+  async checkActive(
+    actor: WebClientActor,
+    sessionGuid: string,
+  ): Promise<{ active: true; transport: 'webrtc' | 'relay' }> {
+    const session = this.owned(sessionGuid, actor);
+    const now = Date.now();
+    if (now - session.statusPollWindow >= 60_000) {
+      session.statusPollWindow = now;
+      session.statusPollCount = 0;
+    }
+    if (session.statusPollCount >= MAX_STATUS_POLLS_PER_MINUTE) {
+      throw new HttpException(
+        'Web client status poll limit exceeded',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    session.statusPollCount += 1;
+    if (!session.active) {
+      throw new ForbiddenException('Web client session is unavailable');
+    }
+    await this.ensureValid(sessionGuid);
+    this.assertCurrent(session);
+    if (!session.active) {
+      throw new ForbiddenException('Web client session is unavailable');
+    }
+    if (session.webrtcState === 'active') {
+      session.webrtcLastPollAt = Date.now();
+    }
+    return {
+      active: true,
+      transport: session.webrtcState === 'active' ? 'webrtc' : 'relay',
+    };
+  }
+
   attach(sessionGuid: string, close: (reason?: string) => void): () => void {
     const session = this.current(sessionGuid);
     if (session.sockets.size >= 2)
@@ -331,10 +518,16 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async markRelayOpen(sessionGuid: string): Promise<void> {
+  async markRelayOpen(sessionGuid: string): Promise<boolean> {
     const session = this.current(sessionGuid);
     await this.ensureValid(sessionGuid);
-    if (session.active || !session.relayUuid)
+    this.assertCurrent(session);
+    // A late relay claim or a relay branch closed while waiting must retire
+    // quietly without tearing down an active WebRTC P2P grant.
+    if (session.webrtcState === 'active' || session.relayState === 'closed') {
+      return false;
+    }
+    if (session.relayState !== 'idle' || !session.relayUuid)
       throw new ForbiddenException('Invalid relay lifecycle');
     try {
       await this.record(session, 'gateway_open', 'server');
@@ -342,8 +535,17 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
       await this.closeGrant(sessionGuid, 'audit_unavailable');
       throw new ServiceUnavailableException('Web client audit is unavailable');
     }
-    this.assertCurrent(session);
-    session.active = true;
+    // Re-fetch after audit await: P2P takeover or upstream close may have
+    // transitioned this branch while audit persistence was in flight.
+    const latest = this.current(sessionGuid);
+    if (latest !== session)
+      throw new ForbiddenException('Web client session is unavailable');
+    if (latest.relayState !== 'idle' || latest.webrtcState === 'active') {
+      return false;
+    }
+    latest.relayState = 'open';
+    latest.active = true;
+    return true;
   }
 
   async ensureValid(sessionGuid: string): Promise<void> {
@@ -359,8 +561,21 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
       );
       this.assertCurrent(session);
       session.expiresAt = Math.min(session.expiresAt, expiresAt);
-      if (session.profileIdentity !== this.profileIdentity())
+      let currentIdentity: string;
+      let webrtcAllowed: boolean;
+      try {
+        currentIdentity = this.profileIdentity();
+        webrtcAllowed = this.configuration.isWebRtcEnabled();
+      } catch {
         throw new ForbiddenException('Web client configuration changed');
+      }
+      if (session.profileIdentity !== currentIdentity)
+        throw new ForbiddenException('Web client configuration changed');
+      if (
+        !webrtcAllowed &&
+        (session.webrtcState === 'active' || session.webrtcState === 'signaled')
+      )
+        throw new ForbiddenException('WebRTC P2P disabled');
       if (session.parentGuid) {
         const parent = this.current(session.parentGuid);
         if (
@@ -400,6 +615,23 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
             await this.closeGrant(session.guid, 'pending_expired');
             continue;
           }
+          if (
+            session.webrtcState === 'active' &&
+            Date.now() - (session.webrtcLastPollAt ?? session.createdAt) >=
+              WEBRTC_POLL_STALE_MS
+          ) {
+            await this.closeGrant(session.guid, 'client_closed');
+            continue;
+          }
+          if (
+            session.relayState === 'closed' &&
+            session.webrtcState === 'signaled' &&
+            Date.now() - (session.webrtcSignaledAt ?? session.createdAt) >
+              WEBRTC_OPEN_WINDOW_MS
+          ) {
+            await this.closeGrant(session.guid, 'pending_expired');
+            continue;
+          }
           try {
             await this.ensureValid(session.guid);
           } catch {
@@ -423,6 +655,9 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
     await this.ensureValid(sessionGuid);
     if (!WEB_CLIENT_BROWSER_EVENTS.includes(dto.event) || !session.active)
       throw new BadRequestException('Invalid web client event');
+    if (session.webrtcState === 'active') {
+      session.webrtcLastPollAt = Date.now();
+    }
     const fileEvent = dto.event.startsWith('file_');
     if (
       fileEvent
@@ -650,8 +885,11 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
     return createHash('sha256').update(ticket).digest('hex');
   }
   private profileIdentity(): string {
+    const config = this.configuration.requireConfiguration();
     return JSON.stringify([
-      this.configuration.requireConfiguration(),
+      config.enabled,
+      config.serverPublicKey,
+      config.gatewayPath,
       [...this.configuration.getAllowedOrigins()].sort(),
       this.configuration.getUpstream('rendezvous'),
       this.configuration.getUpstream('relay'),

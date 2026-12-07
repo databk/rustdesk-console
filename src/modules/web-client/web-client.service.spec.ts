@@ -62,6 +62,7 @@ describe('网页远控配置边界', () => {
       enabled: true,
       serverPublicKey: valid.serverPublicKey,
       gatewayPath: '/api/web-client/socket',
+      webrtcEnabled: false,
     });
     expect(JSON.stringify(instance.getConfiguration())).not.toContain('hbbs');
     expect(JSON.stringify(instance.getConfiguration())).not.toContain('hbbr');
@@ -232,6 +233,48 @@ describe('网页远控配置边界', () => {
       enabled: true,
       serverPublicKey: valid.serverPublicKey,
       gatewayPath: '/api/web-client/socket',
+      webrtcEnabled: false,
+    });
+  });
+
+  it('仅在 webrtcEnabled 为 true 时才下发 ICE/TURN 配置（Boundary #2）', async () => {
+    const iceText =
+      'stun:stun.example.com:3478\nturn:turn.example.com:3478 alice s3cr3t';
+    const offInstance = await service({
+      ...valid,
+      webrtcEnabled: false,
+      iceServers: iceText,
+    });
+    expect(offInstance.isWebRtcEnabled()).toBe(false);
+    expect(offInstance.getConfiguration()).toEqual({
+      enabled: true,
+      serverPublicKey: valid.serverPublicKey,
+      gatewayPath: '/api/web-client/socket',
+      webrtcEnabled: false,
+    });
+    expect(JSON.stringify(offInstance.getConfiguration())).not.toContain(
+      's3cr3t',
+    );
+
+    const onInstance = await service({
+      ...valid,
+      webrtcEnabled: true,
+      iceServers: iceText,
+    });
+    expect(onInstance.isWebRtcEnabled()).toBe(true);
+    expect(onInstance.getConfiguration()).toEqual({
+      enabled: true,
+      serverPublicKey: valid.serverPublicKey,
+      gatewayPath: '/api/web-client/socket',
+      webrtcEnabled: true,
+      iceServers: [
+        { urls: 'stun:stun.example.com:3478' },
+        {
+          urls: 'turn:turn.example.com:3478',
+          username: 'alice',
+          credential: 's3cr3t',
+        },
+      ],
     });
   });
 

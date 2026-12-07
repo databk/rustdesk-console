@@ -43,6 +43,7 @@ export class WebClientSettingsController {
    * Returns 404 if the configuration does not exist
    */
   @Get()
+  @Header('Cache-Control', 'no-store')
   getSettings() {
     return this.settings.getSettings();
   }
@@ -52,7 +53,30 @@ export class WebClientSettingsController {
    * The merged configuration must be valid when enabled
    */
   @Put()
-  @ConsoleAuditAction('settings.web_client.update')
+  @Header('Cache-Control', 'no-store')
+  @ConsoleAuditAction('settings.web_client.update', {
+    includeBody: false,
+    afterState: (request) => {
+      const body =
+        request.body && typeof request.body === 'object'
+          ? (request.body as Record<string, unknown>)
+          : {};
+      return {
+        ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+        ...(body.webrtcEnabled !== undefined
+          ? { webrtcEnabled: body.webrtcEnabled }
+          : {}),
+        ...(body.iceServers !== undefined
+          ? {
+              iceServersConfigured:
+                typeof body.iceServers === 'string' &&
+                body.iceServers.trim().length > 0,
+            }
+          : {}),
+        updatedFields: Object.keys(body).sort(),
+      };
+    },
+  })
   @HttpCode(HttpStatus.OK)
   updateSettings(@Body() dto: UpdateWebClientSettingsDto) {
     return this.settings.updateSettings(dto);
