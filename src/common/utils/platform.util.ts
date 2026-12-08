@@ -46,3 +46,51 @@ export function mapOsToPlatform(os: string | null | undefined): string {
 
   return '';
 }
+
+export const OS_FAMILIES = [
+  'windows',
+  'macos',
+  'linux',
+  'android',
+  'ios',
+] as const;
+
+export type OsFamily = (typeof OS_FAMILIES)[number];
+
+/**
+ * Build a dialect-portable SQL predicate matching `sysinfos.os` against a
+ * canonical OS family using the same precedence and token rules as the UI OS
+ * icon classifier (`macos -> ios -> android -> windows -> linux`).
+ *
+ * Keeps legacy substring `os` query filtering intact while ensuring Darwin and
+ * OS X devices match `macos`, Linux distros match `linux`, and `Darwin` never
+ * false-matches `windows`.
+ */
+export function buildOsFamilyWhereSql(
+  column: string,
+  family: OsFamily,
+): string {
+  const col = `LOWER(${column})`;
+  const isMacOs = `(${col} LIKE '%mac%' OR ${col} LIKE '%darwin%' OR ${col} LIKE '%osx%' OR ${col} LIKE '%os x%')`;
+  const isIos = `(${col} = 'ios' OR ${col} LIKE 'ios %' OR ${col} LIKE 'ios/%' OR ${col} LIKE 'ios-%' OR ${col} LIKE 'ios!_%' ESCAPE '!' OR ${col} LIKE '% ios' OR ${col} LIKE '% ios %' OR ${col} LIKE '% ios/%' OR ${col} LIKE '% ios-%' OR ${col} LIKE '%/ios' OR ${col} LIKE '%/ios %' OR ${col} LIKE '%/ios/%' OR ${col} LIKE '%-ios' OR ${col} LIKE '%-ios %' OR ${col} LIKE '%iphone%' OR ${col} LIKE '%ipad%')`;
+  const isAndroid = `(${col} LIKE '%android%')`;
+  const isWindows = `(${col} LIKE '%windows%' OR ${col} LIKE 'win%' OR ${col} LIKE '% win%' OR ${col} LIKE '%/win%' OR ${col} LIKE '%-win%' OR ${col} LIKE '%!_win%' ESCAPE '!')`;
+  const isLinux = `(${col} LIKE '%linux%' OR ${col} LIKE '%ubuntu%' OR ${col} LIKE '%debian%' OR ${col} LIKE '%centos%' OR ${col} LIKE '%fedora%' OR ${col} LIKE '%arch%' OR ${col} LIKE '%alpine%')`;
+
+  switch (family) {
+    case 'macos':
+      return isMacOs;
+    case 'ios':
+      return `(NOT ${isMacOs} AND ${isIos})`;
+    case 'android':
+      return `(NOT ${isMacOs} AND NOT ${isIos} AND ${isAndroid})`;
+    case 'windows':
+      return `(NOT ${isMacOs} AND NOT ${isIos} AND NOT ${isAndroid} AND ${isWindows})`;
+    case 'linux':
+      return `(NOT ${isMacOs} AND NOT ${isIos} AND NOT ${isAndroid} AND NOT ${isWindows} AND ${isLinux})`;
+    default: {
+      const exhaustive: never = family;
+      throw new Error(`Unsupported OS family: ${String(exhaustive)}`);
+    }
+  }
+}

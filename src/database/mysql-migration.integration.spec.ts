@@ -1,3 +1,5 @@
+jest.mock('uuid', () => ({ v4: () => '00000000-0000-4000-8000-000000000000' }));
+
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { DATABASE_ENTITIES } from './entities';
@@ -9,6 +11,11 @@ import { AddDeviceTombstoneReleaseTracking1791126400000 } from '../migrations/17
 import { ReplaceNexusWithCustomClientBuilds1791212800000 } from '../migrations/1791212800000-ReplaceNexusWithCustomClientBuilds';
 import { SupportMariaDbDefaultGroupIndex1794700800000 } from '../migrations/1794700800000-SupportMariaDbDefaultGroupIndex';
 import { AddConsoleAuditClientOrigin1794787200000 } from '../migrations/1794787200000-AddConsoleAuditClientOrigin';
+import { AddPeersIdIndex1794950400000 } from '../migrations/1794950400000-AddPeersIdIndex';
+import { Peer, PeerStatus, Sysinfo } from '../common/entities';
+import { PeerService } from '../modules/device-group/peer.service';
+import { Strategy } from '../modules/strategy/entities/strategy.entity';
+import { User } from '../modules/user/entities/user.entity';
 import { migrateDatabase } from './migration-manager';
 import { schemaDiffQueries } from './schema-diff';
 
@@ -37,6 +44,7 @@ describeMysql('MySQL database migrations', () => {
       ReplaceNexusWithCustomClientBuilds1791212800000,
       SupportMariaDbDefaultGroupIndex1794700800000,
       AddConsoleAuditClientOrigin1794787200000,
+      AddPeersIdIndex1794950400000,
     ],
   };
   const databases = [
@@ -50,6 +58,7 @@ describeMysql('MySQL database migrations', () => {
     'rustdesk_migration_plain_key',
     'rustdesk_migration_retype',
     'rustdesk_migration_upgrade',
+    'rustdesk_migration_peers_index',
   ];
 
   const itMariaDb = dbType === 'mariadb' ? it : it.skip;
@@ -105,7 +114,7 @@ describeMysql('MySQL database migrations', () => {
       expect(await schemaDrift(dataSource)).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(8);
+      ).toHaveLength(9);
       await dataSource.query(
         "INSERT INTO user_groups (guid, name, normalizedName, isDefault) VALUES ('a', 'A', 'a', 0), ('b', 'B', 'b', 0), ('d', 'D', 'd', 1)",
       );
@@ -142,7 +151,7 @@ describeMysql('MySQL database migrations', () => {
       ).toEqual([{ name: 'retained' }]);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(8);
+      ).toHaveLength(9);
       await dataSource.query(
         "INSERT INTO user_groups (guid, name, normalizedName, isDefault) VALUES ('a', 'A', 'a', 0), ('b', 'B', 'b', 0)",
       );
@@ -196,7 +205,7 @@ describeMysql('MySQL database migrations', () => {
       expect(await schemaDrift(dataSource)).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(8);
+      ).toHaveLength(9);
     } finally {
       await dataSource.destroy();
     }
@@ -404,7 +413,11 @@ describeMysql('MySQL database migrations', () => {
     const previous = new DataSource({
       ...common,
       database,
-      migrations: common.migrations.slice(0, -1),
+      migrations: common.migrations.filter(
+        (m) =>
+          m !== AddConsoleAuditClientOrigin1794787200000 &&
+          m !== AddPeersIdIndex1794950400000,
+      ),
     });
     await previous.initialize();
     try {
@@ -427,6 +440,151 @@ describeMysql('MySQL database migrations', () => {
           "SELECT action, clientIp, userAgent FROM console_audits WHERE guid = 'kept'",
         ),
       ).toEqual([{ action: 'role.update', clientIp: null, userAgent: null }]);
+    } finally {
+      await dataSource.destroy();
+    }
+  });
+
+  it('adds non-unique peers.id index and executes web-client queries without drift', async () => {
+    const database = databases[10];
+    const indexPos = common.migrations.indexOf(AddPeersIdIndex1794950400000);
+    const previous = new DataSource({
+      ...common,
+      database,
+      migrations: common.migrations.slice(0, indexPos),
+    });
+    await previous.initialize();
+    try {
+      await previous.runMigrations({ transaction: 'none' });
+      await previous.query(
+        "INSERT INTO device_groups (guid, name) VALUES ('grp-mysql', 'Ops_Group')",
+      );
+      await previous.query(
+        "INSERT INTO peers (uuid, id, deviceGroupGuid, status, ver, modifiedAt, note, lastHeartbeat) VALUES ('u-win', '111111111', 'grp-mysql', 1, 10503, 1, '100% target', '2026-01-02 00:00:00'), ('u-darwin', '222222222', 'grp-mysql', 1, 10503, 1, 'apple', '2026-01-03 00:00:00'), ('u-linux', '333333333', 'grp-mysql', 1, 10503, 1, 'linux-iostat', '2026-01-01 00:00:00'), ('u-dup-1', '999999999', 'grp-mysql', 1, 10503, 1, 'dup1', NULL), ('u-dup-2', '999999999', 'grp-mysql', 1, 10503, 1, 'dup2', NULL)",
+      );
+      await previous.query(
+        'INSERT INTO sysinfos (uuid, hostname, username, os) VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)',
+        [
+          'u-win',
+          'win-host',
+          'CORP\\alice',
+          'Windows 11 Pro',
+          'u-darwin',
+          'mac-host',
+          'designer',
+          'Darwin 24.1.0',
+          'u-linux',
+          'linux-host',
+          'ops',
+          'Ubuntu iostat 24.04',
+        ],
+      );
+    } finally {
+      await previous.destroy();
+    }
+
+    const dataSource = source(database);
+    await dataSource.initialize();
+    try {
+      await migrateDatabase(dataSource);
+      expect(await dataSource.showMigrations()).toBe(false);
+      expect(await schemaDrift(dataSource)).toHaveLength(0);
+      const indexRows = await dataSource.query<
+        { Non_unique: number | string; Column_name: string }[]
+      >("SHOW INDEX FROM `peers` WHERE Key_name = 'IDX_peers_id'");
+      expect(indexRows).toHaveLength(1);
+      expect(Number(indexRows[0].Non_unique)).toBe(1);
+      expect(indexRows[0].Column_name).toBe('id');
+
+      const peerService = new PeerService(
+        dataSource.getRepository(Peer),
+        dataSource.getRepository(Sysinfo),
+        dataSource.getRepository(User),
+        dataSource.getRepository(Strategy),
+        { enrich: jest.fn().mockResolvedValue({ byUuid: new Map() }) } as never,
+      );
+      const scope = { global: true, deviceGroupGuids: new Set<string>() };
+
+      const groups = await peerService.getAccessibleDeviceGroups(scope);
+      expect(groups).toEqual([{ guid: 'grp-mysql', name: 'Ops_Group' }]);
+
+      const byBackslash = await peerService.getAccessiblePeers(
+        'actor',
+        { current: 1, pageSize: 12, keyword: 'CORP\\alice' },
+        false,
+        scope,
+      );
+      expect(byBackslash.data.map((d) => d.id)).toEqual(['111111111']);
+
+      const byPercent = await peerService.getAccessiblePeers(
+        'actor',
+        { current: 1, pageSize: 12, keyword: '100%' },
+        false,
+        scope,
+      );
+      expect(byPercent.data.map((d) => d.id)).toEqual(['111111111']);
+
+      const byMacFamily = await peerService.getAccessiblePeers(
+        'actor',
+        {
+          current: 1,
+          pageSize: 12,
+          os_family: 'macos',
+          sort_by: 'last_online',
+          sort_order: 'desc',
+        },
+        false,
+        scope,
+      );
+      expect(byMacFamily.data.map((d) => d.id)).toEqual(['222222222']);
+
+      // Exercise NOT (...) + ESCAPE '!' predicates on live MySQL/MariaDB
+      const byWinFamily = await peerService.getAccessiblePeers(
+        'actor',
+        { current: 1, pageSize: 12, os_family: 'windows' },
+        false,
+        scope,
+      );
+      expect(byWinFamily.data.map((d) => d.id)).toEqual(['111111111']);
+
+      const byLinuxFamily = await peerService.getAccessiblePeers(
+        'actor',
+        { current: 1, pageSize: 12, os_family: 'linux' },
+        false,
+        scope,
+      );
+      expect(byLinuxFamily.data.map((d) => d.id)).toEqual(['333333333']);
+
+      // Verify duplicate IDs remain writable and are excluded by web-client scope
+      await dataSource.getRepository(Peer).save({
+        uuid: 'u-dup-3',
+        id: '999999999',
+        deviceGroupGuid: 'grp-mysql',
+        status: PeerStatus.ACTIVE,
+        ver: 10503,
+        modifiedAt: 1,
+      });
+      expect(
+        await dataSource
+          .getRepository(Peer)
+          .count({ where: { id: '999999999' } }),
+      ).toBe(3);
+      const allEligible = await peerService.getAccessiblePeers(
+        'actor',
+        {
+          current: 1,
+          pageSize: 20,
+          sort_by: 'last_online',
+          sort_order: 'desc',
+        },
+        false,
+        scope,
+      );
+      expect(allEligible.data.map((d) => d.id)).toEqual([
+        '222222222',
+        '111111111',
+        '333333333',
+      ]);
     } finally {
       await dataSource.destroy();
     }

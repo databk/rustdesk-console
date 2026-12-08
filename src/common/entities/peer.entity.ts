@@ -25,6 +25,7 @@ export enum PeerStatus {
  * Manages basic information of all registered devices
  */
 @Entity('peers')
+@Index('IDX_peers_id', ['id'])
 export class Peer {
   /**
    * Unique device identifier

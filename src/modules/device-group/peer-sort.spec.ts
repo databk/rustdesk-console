@@ -96,5 +96,15 @@ describe('applyPeerSort', () => {
     expect(noteBuilder.leftJoin).not.toHaveBeenCalled();
     expect(noteBuilder.addSelect).not.toHaveBeenCalled();
     expect(noteBuilder.orderBy).toHaveBeenCalledWith('peer.note', 'ASC');
+
+    const onlineBuilder = createQueryBuilder();
+    applyPeerSort(onlineBuilder as never, 'last_online', 'desc', 'dg');
+    expect(onlineBuilder.leftJoin).not.toHaveBeenCalled();
+    expect(onlineBuilder.addSelect).not.toHaveBeenCalled();
+    expect(onlineBuilder.orderBy).toHaveBeenCalledWith(
+      'peer.lastHeartbeat',
+      'DESC',
+    );
+    expect(onlineBuilder.addOrderBy).toHaveBeenCalledWith('peer.id', 'ASC');
   });
 });

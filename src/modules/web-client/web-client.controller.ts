@@ -71,6 +71,16 @@ export class WebClientController {
     return this.peers.getAccessiblePeers(actorGuid, query, false, scope);
   }
 
+  @Get('device-groups')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('web_client.connect')
+  async getDeviceGroups(@CurrentUser('id') actorGuid: string) {
+    this.service.requireConfiguration();
+    const scope = await this.authorization.requireScope(actorGuid);
+    const data = await this.peers.getAccessibleDeviceGroups(scope);
+    return { data };
+  }
+
   // 申请由服务内做对象级授权并记录拒绝，避免通用拦截器保存票据。
   @Post('sessions')
   @Header('Cache-Control', 'no-store')

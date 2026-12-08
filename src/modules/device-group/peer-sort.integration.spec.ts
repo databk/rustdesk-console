@@ -41,6 +41,7 @@ describe('peer sort sql', () => {
         status: 1,
         ver: 1,
         modifiedAt: 1,
+        lastHeartbeat: new Date('2026-01-01T10:00:00Z'),
         note: 'ccc',
       },
       {
@@ -51,6 +52,7 @@ describe('peer sort sql', () => {
         status: 1,
         ver: 1,
         modifiedAt: 1,
+        lastHeartbeat: new Date('2026-01-02T10:00:00Z'),
         note: 'aaa',
       },
       {
@@ -61,6 +63,7 @@ describe('peer sort sql', () => {
         status: 1,
         ver: 1,
         modifiedAt: 1,
+        lastHeartbeat: null,
         note: null,
       },
     ]);
@@ -78,7 +81,14 @@ describe('peer sort sql', () => {
       .getRepository(Peer)
       .createQueryBuilder('peer')
       .leftJoin('peer.deviceGroup', 'dg')
-      .select(['peer.id', 'peer.uuid', 'peer.note', 'peer.status', 'dg.name']);
+      .select([
+        'peer.id',
+        'peer.uuid',
+        'peer.note',
+        'peer.status',
+        'peer.lastHeartbeat',
+        'dg.name',
+      ]);
     applyPeerSort(queryBuilder, sortBy, sortOrder, 'dg');
     const [peers, total] = await queryBuilder
       .skip(0)
@@ -106,6 +116,17 @@ describe('peer sort sql', () => {
     expect(await sortedIds('note', 'asc')).toEqual(['200', '100', '300']);
     // All devices share the same status, so the ID tie-breaker decides.
     expect(await sortedIds('status', 'desc')).toEqual(['100', '200', '300']);
+    // last_online sorts by lastHeartbeat, placing NULL last in DESC and first in ASC.
+    expect(await sortedIds('last_online', 'desc')).toEqual([
+      '100',
+      '300',
+      '200',
+    ]);
+    expect(await sortedIds('last_online', 'asc')).toEqual([
+      '200',
+      '300',
+      '100',
+    ]);
   });
 
   it('preserves entity hydration for whole-entity peer queries', async () => {
@@ -128,6 +149,7 @@ describe('peer sort sql', () => {
       'device_group_name',
       'status',
       'note',
+      'last_online',
     ] as const) {
       const peers = await wholeEntities(sortBy, 'asc');
 
