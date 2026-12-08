@@ -8,9 +8,13 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import { BadRequestException } from '@nestjs/common';
 import type { PipeTransform } from '@nestjs/common';
+import {
+  OS_FAMILIES,
+  type OsFamily,
+} from '../../../common/utils/platform.util';
+import { DeviceSortQueryDto } from '../../device-group/dto/device-sort.dto';
 
 // 空 DTO 没有校验元数据，不能依赖 whitelist 自动拒绝额外字段。
 export class WebClientEmptyBodyPipe implements PipeTransform {
@@ -34,15 +38,39 @@ export class WebClientSessionDto {
   targetId: string;
 }
 
-export class WebClientDevicesDto extends PaginationQueryDto {
+export class WebClientDevicesDto extends DeviceSortQueryDto {
   @IsOptional()
   @IsString()
   @MaxLength(256)
   id?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  keyword?: string;
+
+  @IsOptional()
   @IsIn(['0', '1'])
   is_online?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  os?: string;
+
+  @IsOptional()
+  @IsIn(OS_FAMILIES)
+  os_family?: OsFamily;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  device_group_guid?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  device_group_name?: string;
 }
 
 export const WEB_CLIENT_BROWSER_EVENTS = [

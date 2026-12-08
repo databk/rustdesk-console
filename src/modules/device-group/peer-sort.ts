@@ -6,8 +6,9 @@ import type { DeviceSortField, DeviceSortOrder } from './dto/device-sort.dto';
 /**
  * Sort a peer query by one of the whitelisted device fields.
  *
- * Entity columns (`status`, `note`, the device group name) are ordered by their
- * mapped property so TypeORM can still hydrate the full entity. Related values
+ * Entity columns (`status`, `note`, `lastHeartbeat` via `last_online`, and the
+ * device group name) are ordered by their mapped property so TypeORM can still
+ * hydrate the full entity. Related values
  * that are not part of the entity selection (`hostname`, `username`) use
  * conditional left joins and are added to the SELECT list under an alias,
  * because TypeORM rewrites ORDER BY clauses for paginated queries that contain
@@ -59,6 +60,9 @@ export function applyPeerSort(
       return;
     case 'note':
       orderByPeerProperty(queryBuilder, 'peer.note', direction);
+      return;
+    case 'last_online':
+      orderByPeerProperty(queryBuilder, 'peer.lastHeartbeat', direction);
       return;
     case 'id':
     default:

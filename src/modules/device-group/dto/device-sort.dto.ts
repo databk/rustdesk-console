@@ -15,6 +15,7 @@ export const DEVICE_SORT_FIELDS = [
   'user_name',
   'status',
   'note',
+  'last_online',
 ] as const;
 
 export type DeviceSortField = (typeof DEVICE_SORT_FIELDS)[number];

@@ -1,4 +1,8 @@
-import { IsString, IsOptional, IsIn } from 'class-validator';
+import { IsString, IsOptional, IsIn, MaxLength } from 'class-validator';
+import {
+  OS_FAMILIES,
+  type OsFamily,
+} from '../../../common/utils/platform.util';
 import { DeviceSortQueryDto } from './device-sort.dto';
 
 /**
@@ -13,6 +17,11 @@ export class PeerQueryDto extends DeviceSortQueryDto {
   @IsOptional()
   @IsString()
   id?: string; // filter by device ID (fuzzy match)
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  keyword?: string; // unified fuzzy match (ID, hostname, OS username, note, group)
 
   @IsOptional()
   @IsString()
@@ -39,4 +48,8 @@ export class PeerQueryDto extends DeviceSortQueryDto {
   @IsOptional()
   @IsString()
   os?: string; // filter by operating system (fuzzy match)
+
+  @IsOptional()
+  @IsIn(OS_FAMILIES)
+  os_family?: OsFamily; // filter by canonical OS family (macos/windows/linux/android/ios)
 }
