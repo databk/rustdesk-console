@@ -335,6 +335,23 @@ describe('WebClientSessionService 票据、撤权和来源审计', () => {
     ).toHaveLength(2);
   });
 
+  it('摄像头会话返回 kind=camera，不能派生文件子会话，且已建立后支持 requireOwnedActive 质量观察', async () => {
+    const camera = await service.create(actor, '123456789', 'camera');
+    expect(camera.kind).toBe('camera');
+    service.bindRelay(
+      camera.sessionGuid,
+      'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
+    );
+    await service.markRelayOpen(camera.sessionGuid);
+    await expect(
+      service.createFile(actor, camera.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.requireOwnedActive(actor, camera.sessionGuid),
+    ).resolves.toBeUndefined();
+    await service.end(actor, camera.sessionGuid);
+  });
+
   it('慢审计不能拖延任何子文件通道的立即关闭', async () => {
     const parent = await open();
     const first = await service.createFile(actor, parent.sessionGuid);
@@ -748,18 +765,34 @@ describe('WebClientSessionService 票据、撤权和来源审计', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     await service.end(actor, auditRaceGrant.sessionGuid);
 
-    // 3. File session created under active P2P desktop must NOT have webrtcEnabled.
+    // 3. File and camera sessions stay strictly on Controlled Relay even when global WebRTC is enabled.
     const fileGrant = await service.create(
       actor,
       '123456789',
       'file',
       grant.sessionGuid,
     );
+    expect(fileGrant.kind).toBe('file');
     const fileClaim = await service.consumeTicket(fileGrant.tickets.rendezvous);
     expect(fileClaim.webrtcEnabled).toBe(false);
     await expect(
       service.markWebRtcOpen(actor, fileGrant.sessionGuid),
     ).rejects.toBeInstanceOf(ForbiddenException);
+
+    const cameraGrant = await service.create(actor, '123456789', 'camera');
+    expect(cameraGrant.kind).toBe('camera');
+    const cameraClaim = await service.consumeTicket(
+      cameraGrant.tickets.rendezvous,
+    );
+    expect(cameraClaim.kind).toBe('camera');
+    expect(cameraClaim.webrtcEnabled).toBe(false);
+    expect(() => service.markWebRtcSignaled(cameraGrant.sessionGuid)).toThrow(
+      ForbiddenException,
+    );
+    await expect(
+      service.markWebRtcOpen(actor, cameraGrant.sessionGuid),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await service.end(actor, cameraGrant.sessionGuid);
 
     // 4. IDOR / JTI mismatch on checkActive & markWebRtcOpen rejected with 403.
     await expect(
@@ -994,6 +1027,18 @@ describe('网页 HTTP DTO 强校验', () => {
     await expect(
       pipe.transform(
         { targetId: '123456789', actor: 'owner' },
+        { type: 'body', metatype: WebClientSessionDto },
+      ),
+    ).rejects.toThrow();
+    await expect(
+      pipe.transform(
+        { targetId: '123456789', mode: 'camera' },
+        { type: 'body', metatype: WebClientSessionDto },
+      ),
+    ).resolves.toMatchObject({ targetId: '123456789', mode: 'camera' });
+    await expect(
+      pipe.transform(
+        { targetId: '123456789', mode: 'terminal' },
         { type: 'body', metatype: WebClientSessionDto },
       ),
     ).rejects.toThrow();

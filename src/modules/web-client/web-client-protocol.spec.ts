@@ -60,6 +60,100 @@ describe('Web client strict protocol binding', () => {
         file,
       ),
     ).not.toThrow();
+    const camera = { ...binding, kind: 'camera' as const };
+    expect(() =>
+      validatePunchHoleRequest(
+        text(8, Buffer.concat([punchBody, integer(4, 4)])),
+        camera,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateRequestRelay(
+        text(18, Buffer.concat([relayBody, integer(7, 4)])),
+        camera,
+      ),
+    ).not.toThrow();
+  });
+
+  it('strictly isolates VIEW_CAMERA=4 from desktop/file grants and blocks PORT_FORWARD/RDP/TERMINAL', () => {
+    const camera = { ...binding, kind: 'camera' as const };
+    const file = { ...binding, kind: 'file' as const };
+    // VIEW_CAMERA=4 must fail on desktop and file grants
+    expect(() =>
+      validatePunchHoleRequest(
+        text(8, Buffer.concat([punchBody, integer(4, 4)])),
+        binding,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateRequestRelay(
+        text(18, Buffer.concat([relayBody, integer(7, 4)])),
+        binding,
+      ),
+    ).toThrow();
+    expect(() =>
+      validatePunchHoleRequest(
+        text(8, Buffer.concat([punchBody, integer(4, 4)])),
+        file,
+      ),
+    ).toThrow();
+    // Desktop=0 and File=1 must fail on camera grants
+    expect(() =>
+      validatePunchHoleRequest(text(8, punchBody), camera),
+    ).toThrow();
+    expect(() => validateRequestRelay(text(18, relayBody), camera)).toThrow();
+    expect(() =>
+      validatePunchHoleRequest(
+        text(8, Buffer.concat([punchBody, integer(4, 1)])),
+        camera,
+      ),
+    ).toThrow();
+    // PORT_FORWARD=2, RDP=3, TERMINAL=5 must remain rejected on all grants
+    for (const disallowed of [2, 3, 5]) {
+      for (const grant of [binding, camera, file]) {
+        expect(() =>
+          validatePunchHoleRequest(
+            text(8, Buffer.concat([punchBody, integer(4, disallowed)])),
+            grant,
+          ),
+        ).toThrow();
+        expect(() =>
+          validateRequestRelay(
+            text(18, Buffer.concat([relayBody, integer(7, disallowed)])),
+            grant,
+          ),
+        ).toThrow();
+      }
+    }
+    // Camera sessions stay strictly on Controlled Relay and must reject WebRTC SDP offer / trickle ICE
+    const webrtcCamera = { ...camera, webrtcEnabled: true };
+    expect(() =>
+      validatePunchHoleRequest(
+        text(
+          8,
+          Buffer.concat([
+            punchBody,
+            integer(4, 4),
+            text(12, 'v=0\r\no=- 1 2 IN IP4 127.0.0.1'),
+          ]),
+        ),
+        webrtcCamera,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateIceCandidate(
+        text(
+          29,
+          Buffer.concat([
+            text(1, binding.targetId),
+            text(3, 'sha-256 AA:BB:CC:DD'),
+            text(4, 'candidate:1 1 UDP 1 192.0.2.1 50000 typ host'),
+          ]),
+        ),
+        webrtcCamera,
+        'browser',
+      ),
+    ).toThrow();
   });
 
   it.each([

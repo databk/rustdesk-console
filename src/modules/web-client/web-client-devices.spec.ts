@@ -576,4 +576,70 @@ describe('Web client device filtering, sorting, and device-groups API (SQLite)',
     );
     expect(getAccessibleDeviceGroups).not.toHaveBeenCalled();
   });
+
+  it('computes per-device can_view_camera across web-client and general peer lists', async () => {
+    const connectScope: PermissionScope = {
+      global: false,
+      deviceGroupGuids: new Set(['grp-prod', 'grp-lab']),
+    };
+    const cameraScope: PermissionScope = {
+      global: false,
+      deviceGroupGuids: new Set(['grp-prod']),
+    };
+
+    const webDevices = await peerService.getAccessiblePeers(
+      'user-owner',
+      { current: 1, pageSize: 20, sort_by: 'id', sort_order: 'asc' },
+      false,
+      connectScope,
+      cameraScope,
+    );
+    const byId = new Map(
+      webDevices.data.map((item) => [item.id, item.can_view_camera]),
+    );
+    expect(byId.get('100100100')).toBe(true); // grp-prod
+    expect(byId.get('200200200')).toBe(true); // grp-prod
+    expect(byId.get('300300300')).toBe(false); // grp-lab (connect-only, no camera)
+
+    // General /api/device-group/peers list: disabled and duplicate IDs must report can_view_camera=false
+    const generalPeers = await peerService.getAccessiblePeers(
+      'user-owner',
+      { current: 1, pageSize: 20, sort_by: 'id', sort_order: 'asc' },
+      true,
+      undefined,
+      cameraScope,
+    );
+    const generalByUuid = new Map(
+      generalPeers.data.map((item) => [item.guid, item.can_view_camera]),
+    );
+    expect(generalByUuid.get('u-1')).toBe(true); // active, unique, grp-prod
+    expect(generalByUuid.get('u-3')).toBe(false); // grp-lab
+    expect(generalByUuid.get('u-disabled')).toBe(false); // disabled in grp-prod
+    expect(generalByUuid.get('u-dup-a')).toBe(false); // duplicate ID in grp-prod
+    expect(generalByUuid.get('u-dup-b')).toBe(false); // duplicate ID in grp-prod
+
+    // WebClientController.getDevices forwards both connect and camera scopes
+    const requireConfiguration = jest.fn();
+    const requireScope = jest.fn().mockResolvedValue(connectScope);
+    const getCameraScope = jest.fn().mockResolvedValue(cameraScope);
+    const getAccessiblePeers = jest
+      .fn()
+      .mockResolvedValue({ data: [], total: 0 });
+    const controller = new WebClientController(
+      { requireConfiguration } as never,
+      { requireScope, getCameraScope } as never,
+      { getAccessiblePeers } as never,
+      {} as never,
+      {} as never,
+    );
+    await controller.getDevices('actor-1', { current: 1, pageSize: 20 });
+    expect(getCameraScope).toHaveBeenCalledWith('actor-1');
+    expect(getAccessiblePeers).toHaveBeenCalledWith(
+      'actor-1',
+      { current: 1, pageSize: 20 },
+      false,
+      connectScope,
+      cameraScope,
+    );
+  });
 });

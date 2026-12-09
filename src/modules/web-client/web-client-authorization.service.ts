@@ -17,7 +17,7 @@ export interface WebClientActor {
   id: string;
   jti: string;
 }
-export type WebClientKind = 'desktop' | 'file';
+export type WebClientKind = 'desktop' | 'camera' | 'file';
 
 export function normalizeWebClientTarget(raw: string): string {
   if (typeof raw !== 'string' || raw.length > 256)
@@ -45,6 +45,13 @@ export class WebClientAuthorizationService {
     return this.authorization.requirePermission(
       actorGuid,
       'web_client.connect',
+    );
+  }
+
+  async getCameraScope(actorGuid: string): Promise<PermissionScope> {
+    return this.authorization.getPermissionScope(
+      actorGuid,
+      'web_client.view_camera',
     );
   }
 
@@ -76,6 +83,13 @@ export class WebClientAuthorizationService {
         'web_client.file_transfer',
       );
       if (!this.contains(files, peer))
+        throw new ForbiddenException('Web client target is not authorized');
+    } else if (kind === 'camera') {
+      const camera = await this.authorization.requirePermission(
+        actor.id,
+        'web_client.view_camera',
+      );
+      if (!this.contains(camera, peer))
         throw new ForbiddenException('Web client target is not authorized');
     }
     return { peer, expiresAt };

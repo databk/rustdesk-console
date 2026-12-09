@@ -236,6 +236,35 @@ describe('网页远控真实 SQLite 角色与设备范围', () => {
     );
   });
 
+  it('摄像头权限不能借另一角色的 connect 绕过同角色依赖', async () => {
+    await role('connect', ['web_client.connect']);
+    await role('invalid-camera', ['web_client.view_camera']);
+    await expect(
+      service.validate(actor, '123456789', 'camera'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('摄像头权限必须同时覆盖同一目标组，且不影响桌面权限', async () => {
+    await role('connect', ['web_client.connect'], ['A']);
+    await role(
+      'camera',
+      ['web_client.connect', 'web_client.view_camera'],
+      ['B'],
+    );
+    expect(
+      (await service.validate(actor, '123456789', 'desktop')).peer.uuid,
+    ).toBe('target');
+    await expect(
+      service.validate(actor, '123456789', 'camera'),
+    ).rejects.toThrow('Web client target is not authorized');
+    await db
+      .getRepository(UserRoleAssignmentDeviceGroup)
+      .save({ assignmentGuid: 'grant-camera', deviceGroupGuid: 'A' });
+    expect(
+      (await service.validate(actor, '123456789', 'camera')).peer.uuid,
+    ).toBe('target');
+  });
+
   it.each(['revoked', 'expired', 'disabled', 'role_removed'] as const)(
     '当前数据库 %s 立即使下一次授权复验失效',
     async (reason) => {

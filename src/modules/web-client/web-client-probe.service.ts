@@ -54,6 +54,7 @@ export interface WebClientLocalServerDiscovery {
 export interface WebClientViewerPermissions {
   canConnect: boolean;
   canFileTransfer: boolean;
+  canViewCamera: boolean;
   canManageRoles: boolean;
 }
 
@@ -476,18 +477,27 @@ export class WebClientProbeService {
 
     if (actorGuid && this.rbac) {
       try {
-        const [user, webConnect, webFile] = await Promise.all([
+        const [user, webConnect, webFile, webCamera] = await Promise.all([
           this.rbac.getCurrentUser(actorGuid),
           this.rbac.getPermissionScope(actorGuid, 'web_client.connect'),
           this.rbac.getPermissionScope(actorGuid, 'web_client.file_transfer'),
+          this.rbac.getPermissionScope(actorGuid, 'web_client.view_camera'),
         ]);
         connectScope = webConnect;
         const canConnect =
           webConnect.global || webConnect.deviceGroupGuids.size > 0;
         const canFileTransfer =
           canConnect && (webFile.global || webFile.deviceGroupGuids.size > 0);
+        const canViewCamera =
+          canConnect &&
+          (webCamera.global || webCamera.deviceGroupGuids.size > 0);
         const canManageRoles = user.isAdmin === true;
-        viewer = { canConnect, canFileTransfer, canManageRoles };
+        viewer = {
+          canConnect,
+          canFileTransfer,
+          canViewCamera,
+          canManageRoles,
+        };
       } catch (error: unknown) {
         this.logger.warn(
           `Failed to evaluate viewer RBAC for web client probe: ${error instanceof Error ? error.message : 'unknown_error'}`,
@@ -495,6 +505,7 @@ export class WebClientProbeService {
         viewer = {
           canConnect: false,
           canFileTransfer: false,
+          canViewCamera: false,
           canManageRoles: false,
         };
       }

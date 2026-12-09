@@ -26,6 +26,7 @@ import { WebClientService } from './web-client.service';
 
 export interface WebClientGrant {
   sessionGuid: string;
+  kind: WebClientKind;
   gatewayPath: '/api/web-client/socket';
   tickets: { rendezvous: string; relay: string };
   expiresAt: string;
@@ -158,8 +159,8 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
       const parent =
         kind === 'file' ? this.owned(parentGuid ?? '', actor) : undefined;
       if (
-        (kind !== 'desktop' && kind !== 'file') ||
-        (kind === 'desktop' && parentGuid) ||
+        (kind !== 'desktop' && kind !== 'camera' && kind !== 'file') ||
+        (kind !== 'file' && parentGuid) ||
         (parent &&
           (parent.kind !== 'desktop' ||
             parent.targetId !== targetId ||
@@ -234,6 +235,7 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
       this.sessions.set(guid, session);
       return {
         sessionGuid: guid,
+        kind: session.kind,
         gatewayPath: '/api/web-client/socket',
         tickets: { rendezvous, relay },
         expiresAt: new Date(expiresAt).toISOString(),
@@ -695,7 +697,7 @@ export class WebClientSessionService implements OnModuleInit, OnModuleDestroy {
 
   async requireOwnedActive(actor: WebClientActor, guid: string): Promise<void> {
     const session = this.owned(guid, actor);
-    if (!session.active || session.kind !== 'desktop')
+    if (!session.active || session.kind === 'file')
       throw new ForbiddenException('Web client session is unavailable');
     await this.ensureValid(guid);
     this.assertCurrent(session);

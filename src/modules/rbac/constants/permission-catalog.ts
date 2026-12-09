@@ -5,6 +5,7 @@
 export type PermissionCode =
   | 'web_client.connect'
   | 'web_client.file_transfer'
+  | 'web_client.view_camera'
   | 'users.view'
   | 'users.create'
   | 'users.edit'
@@ -105,6 +106,14 @@ export const PERMISSION_CATALOG: readonly PermissionDefinition[] = [
     'web_client',
     'file_transfer',
     'Use web file channel',
+    'device_group',
+    ['web_client.connect'],
+  ),
+  definition(
+    'web_client.view_camera',
+    'web_client',
+    'view_camera',
+    'View remote camera in web client',
     'device_group',
     ['web_client.connect'],
   ),

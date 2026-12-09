@@ -36,6 +36,10 @@ export class WebClientSessionDto {
   @IsString()
   @MaxLength(256)
   targetId: string;
+
+  @IsOptional()
+  @IsIn(['desktop', 'camera'])
+  mode?: 'desktop' | 'camera';
 }
 
 export class WebClientDevicesDto extends DeviceSortQueryDto {
