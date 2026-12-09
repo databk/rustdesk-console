@@ -63,6 +63,7 @@ describe('网页远控配置边界', () => {
       serverPublicKey: valid.serverPublicKey,
       gatewayPath: '/api/web-client/socket',
       webrtcEnabled: false,
+      cameraSupported: true,
     });
     expect(JSON.stringify(instance.getConfiguration())).not.toContain('hbbs');
     expect(JSON.stringify(instance.getConfiguration())).not.toContain('hbbr');
@@ -234,6 +235,7 @@ describe('网页远控配置边界', () => {
       serverPublicKey: valid.serverPublicKey,
       gatewayPath: '/api/web-client/socket',
       webrtcEnabled: false,
+      cameraSupported: true,
     });
   });
 
@@ -251,6 +253,7 @@ describe('网页远控配置边界', () => {
       serverPublicKey: valid.serverPublicKey,
       gatewayPath: '/api/web-client/socket',
       webrtcEnabled: false,
+      cameraSupported: true,
     });
     expect(JSON.stringify(offInstance.getConfiguration())).not.toContain(
       's3cr3t',
@@ -267,6 +270,7 @@ describe('网页远控配置边界', () => {
       serverPublicKey: valid.serverPublicKey,
       gatewayPath: '/api/web-client/socket',
       webrtcEnabled: true,
+      cameraSupported: true,
       iceServers: [
         { urls: 'stun:stun.example.com:3478' },
         {

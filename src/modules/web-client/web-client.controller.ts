@@ -67,8 +67,17 @@ export class WebClientController {
     @Query() query: WebClientDevicesDto,
   ) {
     this.service.requireConfiguration();
-    const scope = await this.authorization.requireScope(actorGuid);
-    return this.peers.getAccessiblePeers(actorGuid, query, false, scope);
+    const [scope, cameraScope] = await Promise.all([
+      this.authorization.requireScope(actorGuid),
+      this.authorization.getCameraScope(actorGuid),
+    ]);
+    return this.peers.getAccessiblePeers(
+      actorGuid,
+      query,
+      false,
+      scope,
+      cameraScope,
+    );
   }
 
   @Get('device-groups')
@@ -89,7 +98,11 @@ export class WebClientController {
     @CurrentUser() actor: WebClientActor,
     @Body() dto: WebClientSessionDto,
   ) {
-    return this.sessions.create(actor, dto.targetId);
+    return this.sessions.create(
+      actor,
+      dto.targetId,
+      dto.mode === 'camera' ? 'camera' : 'desktop',
+    );
   }
 
   @Post('sessions/:guid/files')

@@ -64,6 +64,7 @@ export class PeerService {
     query: PeerQueryDto,
     isAdmin: boolean = false,
     webClientScope?: PermissionScope,
+    webClientCameraScope?: PermissionScope,
   ): Promise<{ data: any[]; total: number }> {
     const {
       current = 1,
@@ -270,6 +271,24 @@ export class PeerService {
       return version;
     };
 
+    const hasCameraGrant = Boolean(
+      webClientCameraScope &&
+      (webClientCameraScope.global ||
+        webClientCameraScope.deviceGroupGuids.size > 0),
+    );
+    const duplicateIds = new Set<string>();
+    if (hasCameraGrant && !webClientScope && peers.length > 0) {
+      const pageIds = [...new Set(peers.map((p) => p.id))];
+      const duplicateRows = await this.peerRepository
+        .createQueryBuilder('dup')
+        .select('dup.id', 'id')
+        .where('dup.id IN (:...pageIds)', { pageIds })
+        .groupBy('dup.id')
+        .having('COUNT(dup.uuid) > 1')
+        .getRawMany<{ id: string }>();
+      for (const row of duplicateRows) duplicateIds.add(row.id);
+    }
+
     // Convert the response format
     const data = peers.map((peer) => {
       const sysinfo = sysinfoMap.get(peer.uuid);
@@ -280,6 +299,18 @@ export class PeerService {
       const deviceGroupName =
         (peer.deviceGroup as { name?: string } | null)?.name || '';
       const presenceView = presence.byUuid.get(peer.uuid);
+      const canViewCamera = webClientCameraScope
+        ? Boolean(
+            hasCameraGrant &&
+            peer.status === PeerStatus.ACTIVE &&
+            !duplicateIds.has(peer.id) &&
+            (webClientCameraScope.global ||
+              (!!peer.deviceGroupGuid &&
+                webClientCameraScope.deviceGroupGuids.has(
+                  peer.deviceGroupGuid,
+                ))),
+          )
+        : undefined;
 
       return {
         id: peer.id,
@@ -306,6 +337,9 @@ export class PeerService {
           ip: presenceView?.ip || '',
         },
         ...(presenceView ? { presence: presenceView } : {}),
+        ...(canViewCamera !== undefined
+          ? { can_view_camera: canViewCamera }
+          : {}),
       };
     });
 

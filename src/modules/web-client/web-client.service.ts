@@ -23,6 +23,7 @@ export type WebClientConfiguration =
       serverPublicKey: string;
       gatewayPath: '/api/web-client/socket';
       webrtcEnabled: boolean;
+      cameraSupported: true;
       iceServers?: IceServerConfig[];
     };
 
@@ -199,6 +200,7 @@ export class WebClientService implements OnModuleInit, OnModuleDestroy {
       serverPublicKey,
       gatewayPath: '/api/web-client/socket',
       webrtcEnabled,
+      cameraSupported: true,
       // Only transmit TURN/STUN credentials to authorized clients when WebRTC
       // P2P acceleration is explicitly enabled by the administrator.
       ...(webrtcEnabled && iceServers.length > 0 ? { iceServers } : {}),

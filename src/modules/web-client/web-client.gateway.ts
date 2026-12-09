@@ -124,7 +124,7 @@ export class WebClientGateway implements OnModuleInit, OnModuleDestroy {
         !item.stopped &&
         item.stage === 'opaque' &&
         item.claim?.sessionGuid === sessionGuid &&
-        item.claim.kind === 'desktop' &&
+        (item.claim.kind === 'desktop' || item.claim.kind === 'camera') &&
         item.claim.phase === 'relay',
     );
     const empty = () => ({

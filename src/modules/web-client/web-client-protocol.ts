@@ -81,10 +81,16 @@ function envelope(bytes: Buffer, allowed: number[]): [number, Buffer] {
 
 export interface ProtocolBinding {
   targetId: string;
-  kind: 'desktop' | 'file';
+  kind: 'desktop' | 'camera' | 'file';
   serverPublicKey: string;
   relayUuid?: string;
   webrtcEnabled?: boolean;
+}
+
+function expectedConnType(kind: ProtocolBinding['kind']): number {
+  if (kind === 'file') return 1;
+  if (kind === 'camera') return 4;
+  return 0;
 }
 
 const MAX_SDP_BYTES = 12 * 1024;
@@ -99,32 +105,32 @@ export function validatePunchHoleRequest(
   binding: ProtocolBinding,
 ): PunchHoleValidationResult {
   const [, body] = envelope(bytes, [8]);
-  // FILE_TRANSFER=1；2 是 PORT_FORWARD，不能用作文件会话。
-  // field 12 = webrtc_sdp_offer（仅当管理员开启 webrtcEnabled 时允许）。
+  // DEFAULT_CONN=0，FILE_TRANSFER=1，VIEW_CAMERA=4；PORT_FORWARD=2、RDP=3、TERMINAL=5 始终拒绝。
+  // field 12 = webrtc_sdp_offer（仅当管理员开启 webrtcEnabled 时对桌面会话允许；文件与摄像头始终走受控中继）。
+  const allowWebRtc = Boolean(
+    binding.webrtcEnabled && binding.kind === 'desktop',
+  );
   const schema: Record<number, Field> = {
     1: { wire: 2, max: 256 },
     2: { wire: 0, max: 2 },
     3: { wire: 2, max: 128 },
-    4: { wire: 0, max: 1 },
+    4: { wire: 0, max: 4 },
     6: { wire: 2, max: 64 },
     8: { wire: 0, max: 1 },
   };
-  if (binding.webrtcEnabled && binding.kind === 'desktop') {
+  if (allowWebRtc) {
     schema[12] = { wire: 2, max: MAX_SDP_BYTES };
   }
   const values = fields(body, schema);
   if (
     string(values, 1) !== binding.targetId ||
     string(values, 3) !== binding.serverPublicKey ||
-    number(values, 4) !== (binding.kind === 'file' ? 1 : 0) ||
+    number(values, 4) !== expectedConnType(binding.kind) ||
     number(values, 8) !== 1
   )
     return invalid();
   string(values, 6);
-  const sdpOffer =
-    binding.webrtcEnabled && binding.kind === 'desktop'
-      ? string(values, 12)
-      : '';
+  const sdpOffer = allowWebRtc ? string(values, 12) : '';
   return { hasWebRtcOffer: sdpOffer.length > 0 };
 }
 
@@ -137,14 +143,14 @@ export function validateRequestRelay(
     1: { wire: 2, max: 256 },
     2: { wire: 2, max: 36 },
     6: { wire: 2, max: 128 },
-    7: { wire: 0, max: 1 },
+    7: { wire: 0, max: 4 },
   });
   if (
     !binding.relayUuid ||
     string(values, 1) !== binding.targetId ||
     string(values, 2) !== binding.relayUuid ||
     string(values, 6) !== binding.serverPublicKey ||
-    number(values, 7) !== (binding.kind === 'file' ? 1 : 0)
+    number(values, 7) !== expectedConnType(binding.kind)
   )
     return invalid();
 }

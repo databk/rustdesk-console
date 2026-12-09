@@ -324,6 +324,7 @@ describe('WebClientProbeService', () => {
     expect(okResult.viewer).toEqual({
       canConnect: true,
       canFileTransfer: false,
+      canViewCamera: false,
       canManageRoles: false,
     });
     expect(okResult.device).toMatchObject({

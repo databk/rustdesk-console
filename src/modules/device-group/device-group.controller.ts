@@ -108,12 +108,19 @@ export class DeviceGroupController {
     @CurrentUser('id') userId: string,
     @Query() query: PeerQueryDto,
   ) {
-    const currentUser =
-      await this.rbacAuthorizationService.getCurrentUser(userId);
+    const [currentUser, cameraScope] = await Promise.all([
+      this.rbacAuthorizationService.getCurrentUser(userId),
+      this.rbacAuthorizationService.getPermissionScope(
+        userId,
+        'web_client.view_camera',
+      ),
+    ]);
     return this.peerService.getAccessiblePeers(
       userId,
       query,
       currentUser.isAdmin,
+      undefined,
+      cameraScope,
     );
   }
 
