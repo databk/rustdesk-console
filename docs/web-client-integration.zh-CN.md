@@ -13,7 +13,7 @@
 | 中继服务器地址 | Console 后端连接 `hbbr` 的 `ws://` 或 `wss://` 地址（如 `ws://hbbr:21119`） |
 | 服务器公钥 | hbbs/hbbr 生成的 base64 公钥（`id_ed25519.pub`，自动去除首尾空白） |
 | 允许的来源（可选） | 允许接入网关的浏览器 origin，可多行/逗号分隔；留空默认继承 **通用设置 → 站点前端地址** |
-| WebRTC P2P 加速（默认关闭） | 可选浏览器直连加速；开启后仅桌面会话与 RustDesk 1.5.0+ 被控端优先尝试 P2P，失败自动回退受控中继；文件通道与摄像头会话始终保持受控中继 |
+| WebRTC P2P 加速（默认关闭） | 可选浏览器直连加速；开启后仅桌面会话与 RustDesk 1.5.0+ 被控端优先尝试 P2P，失败自动回退受控中继；需搭配支持完整 WebRTC SDP 与 Trickle ICE 转发的 `hbbs`（如包含完整 Trickle ICE 转发修复的 `databk/rustdesk-server` 版本，`hbbr` 无需改动）；文件通道与摄像头会话始终保持受控中继 |
 | 自定义 ICE 服务器（可选） | 全站 STUN/TURN 列表（`stun:host[:port]` 或 `turn:host[:port][?transport=udp\|tcp] username credential`），按敏感配置存储，仅在启用 WebRTC 时向有权限浏览器下发 |
 
 允许的来源接受 `https://` origin，以及符合浏览器安全上下文规范的本机环回地址（`http://localhost`、`http://*.localhost`、`http://127.0.0.1`、`http://[::1]`），会自动归一化末尾斜杠。支持填写多个来源以兼容内网和公网入口；不能从请求的 `Host` 或代理头自动推断。
@@ -52,6 +52,7 @@ WebRTC P2P 默认关闭（`webrtcEnabled = false`）。仅在默认受控中继�
 
 开启可选 WebRTC P2P 加速后，浏览器与被控端在完成信令握手与 DTLS 指纹绑定后直接建立点对点 DataChannel，后续桌面媒体与控制流量不再经过 Console 网关。此时 Console 的撤权同步依赖标准浏览器每 15 秒轮询 `GET /api/web-client/sessions/:guid/status` 并主动关闭本地 `RTCPeerConnection`（服务端在 60 秒未收到轮询后会回收授权并记录结束事件）；**这属于协作式客户端撤权，无法阻止已获授权的用户通过修改客户端或忽略轮询来继续保持既有 P2P 通道**。
 
+- WebRTC 直连信令仅要求 `hbbs` 支持完整的 WebRTC SDP Offer/Answer 与双向 Trickle ICE 候选（`IceCandidate`）转发，`hbbr` 仅负责回退中继、无额外改造要求。`databk/rustdesk-server` `1.1.1` 虽已加入基础信令转发，但未保留并向发起方的 `tcp_punch` 连接投递回传 ICE 候选，会导致网页端无法收到对端网络地址，需升级至包含完整 Trickle ICE 转发修复的版本；当前尚未合入 WebRTC 信令转发的原版开源 `rustdesk/rustdesk-server` 同样会自动回退至受控中继。
 - 如部署策略要求在角色撤权、账号禁用或管理员断开后必须由服务端在网络层强制切断已有远控连接，请保持 **WebRTC P2P 关闭**（使用受控中继）。
 - 文件传输子通道与摄像头会话即使在开启 WebRTC 时也始终走受控中继，不建立直连 DataChannel，以确保角色撤权或管理员断开时由服务端直接切断数据通路。
 - 状态轮询路由具备独立的单会话限流（每会话 20 次/分钟）与合理的同出口 IP 总量保护，避免 NAT 出口下多个并发会话因共享限额误触发断开。
