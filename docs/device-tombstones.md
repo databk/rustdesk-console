@@ -7,8 +7,10 @@ handler registers unknown devices on sight.
 
 A tombstone keeps the device deleted until an administrator restores it.
 Clients that keep running after deletion are expected; their heartbeats are
-ignored and their sysinfo uploads are answered with `ID_DELETED` so the
-native client stops re-uploading in bursts.
+ignored. Their sysinfo uploads are answered with `ID_DELETED` so the native
+client stops re-uploading in bursts. With clone isolation enabled this needs
+the client to send `id`; an upload without `id` is rejected earlier as
+`ID_NOT_FOUND`, so that client keeps retrying.
 
 ## Where to manage deleted devices
 
@@ -84,6 +86,10 @@ the database first, then delete the row by its Console device key (`uuid`):
 ```sql
 DELETE FROM device_tombstones WHERE uuid = '<console-device-key>';
 ```
+
+Device keys come from device-supplied heartbeats and can contain quote
+characters. Escape the key for your database engine, or bind it as a
+parameter, before you run this statement.
 
 `deviceId` is not unique: replacement machines can reuse a freed ID, and
 multiple tombstones may then share it. Deleting by `uuid` removes only the
