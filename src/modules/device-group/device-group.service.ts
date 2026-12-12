@@ -1205,7 +1205,33 @@ export class DeviceGroupService {
     const tombstones = await this.deviceTombstoneRepository.find({
       order: { createdAt: 'DESC' },
     });
-    return { data: tombstones };
+    const deletedByGuids = [
+      ...new Set(
+        tombstones
+          .map((tombstone) => tombstone.deletedBy)
+          .filter((guid): guid is string => !!guid),
+      ),
+    ];
+    const actors =
+      deletedByGuids.length > 0
+        ? await this.userRepository.find({
+            where: { guid: In(deletedByGuids) },
+            select: ['guid', 'username', 'displayName'],
+          })
+        : [];
+    const actorNames = new Map(
+      actors.map((actor) => [actor.guid, actor.displayName || actor.username]),
+    );
+    // Resolve the deleter to a readable name for the deleted-device UI while
+    // keeping the raw guid for auditing.
+    return {
+      data: tombstones.map((tombstone) => ({
+        ...tombstone,
+        deletedByName: tombstone.deletedBy
+          ? (actorNames.get(tombstone.deletedBy) ?? tombstone.deletedBy)
+          : null,
+      })),
+    };
   }
 
   /**

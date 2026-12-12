@@ -91,6 +91,7 @@ describe('cloned client isolation (SQLite)', () => {
       repo(AddressBookTag),
       repo(DeviceGroup),
       repo(Peer),
+      repo(DeviceTombstone),
       generalSettings,
     );
     auth = new AuthDeviceService(repo(Peer), generalSettings);
@@ -227,6 +228,16 @@ describe('cloned client isolation (SQLite)', () => {
     expect(await sysinfo.createSysinfo({ uuid, id: b })).toEqual({
       found: false,
     });
+    expect(await db.getRepository(Sysinfo).count()).toBe(0);
+  });
+
+  it('flags sysinfo from a tombstoned device so the client stops retrying', async () => {
+    const key = isolatedDeviceUuid(uuid, a);
+    await db.getRepository(DeviceTombstone).save({ uuid: key, deviceId: a });
+
+    expect(
+      await sysinfo.createSysinfo({ uuid, id: a, hostname: 'deleted' }),
+    ).toEqual({ found: false, tombstoned: true });
     expect(await db.getRepository(Sysinfo).count()).toBe(0);
   });
 

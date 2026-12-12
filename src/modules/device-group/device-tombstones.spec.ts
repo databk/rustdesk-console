@@ -75,6 +75,13 @@ describe('device deletion tombstones', () => {
       delete: jest.fn().mockResolvedValue(undefined),
     };
     const authorization = forbiddenAuthorization(peerOf());
+    const userRepository = {
+      find: jest
+        .fn()
+        .mockResolvedValue([
+          { guid: 'actor', username: 'admin', displayName: 'Admin' },
+        ]),
+    };
     const serverManagement = {
       syncDeviceBans: jest.fn().mockResolvedValue({ enforced: true }),
       releaseDeviceId: jest.fn().mockResolvedValue({ enforced: true }),
@@ -89,7 +96,7 @@ describe('device deletion tombstones', () => {
     };
     const service = new DeviceGroupService(
       {} as never,
-      {} as never,
+      userRepository as never,
       peerRepository as never,
       {} as never,
       {} as never,
@@ -105,6 +112,7 @@ describe('device deletion tombstones', () => {
       service,
       peerRepository,
       deviceTombstoneRepository,
+      userRepository,
       authorization,
       serverManagement,
     };
@@ -283,11 +291,16 @@ describe('device deletion tombstones', () => {
   });
 
   it('lists the tombstones', async () => {
-    const { service, deviceTombstoneRepository } = createService();
+    const { service, deviceTombstoneRepository, userRepository } =
+      createService();
     const result = await service.listTombstones('actor');
     expect(result.data).toHaveLength(1);
-    expect(result.data[0]).toMatchObject({ uuid: 'device-guid' });
+    expect(result.data[0]).toMatchObject({
+      uuid: 'device-guid',
+      deletedByName: 'Admin',
+    });
     expect(deviceTombstoneRepository.find).toHaveBeenCalled();
+    expect(userRepository.find).toHaveBeenCalled();
   });
 
   it('restores a tombstoned device and lifts its protocol ban', async () => {

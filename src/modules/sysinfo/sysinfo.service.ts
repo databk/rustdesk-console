@@ -11,6 +11,7 @@ import {
   AddressBookPeerTag,
 } from '../address-book/entities';
 import { DeviceGroup } from '../device-group/entities/device-group.entity';
+import { DeviceTombstone } from '../device-group/entities/device-tombstone.entity';
 import { resolveDeviceUuid } from '../../common/utils/device-identity.util';
 import { normalizeDeviceUuid } from '../../common/utils/device-uuid.util';
 import { GeneralSettingsService } from '../settings/services/general-settings.service';
@@ -42,6 +43,8 @@ export class SysinfoService {
     private deviceGroupRepository: Repository<DeviceGroup>,
     @InjectRepository(Peer)
     private peerRepository: Repository<Peer>,
+    @InjectRepository(DeviceTombstone)
+    private deviceTombstoneRepository: Repository<DeviceTombstone>,
     private generalSettings: GeneralSettingsService,
   ) {}
 
@@ -50,16 +53,26 @@ export class SysinfoService {
    * Receives system info reported by devices and stores or updates it in the database
    * Only devices registered in the peers table are processed; unregistered devices return ID_NOT_FOUND
    *
+   * A deleted device keeps reporting its sysinfo until it is removed from the
+   * machine, but its tombstone deliberately blocks re-registration. Returning
+   * `tombstoned` lets the controller answer with a non-retryable token so the
+   * native client stops re-uploading sysinfo every heartbeat (the previous
+   * ID_NOT_FOUND answer caused a retry burst that hit the endpoint throttle).
+   *
    * @param sysinfoDto system info data
-   * @returns update result; found being false means the device does not exist in the peers table
+   * @returns update result; found being false means the device does not exist
+   *   in the peers table, tombstoned being true means it was deliberately deleted
    */
   async createSysinfo(
     sysinfoDto: SysinfoDto,
-  ): Promise<{ found: boolean; sysinfo?: Sysinfo }> {
+  ): Promise<{ found: boolean; tombstoned?: boolean; sysinfo?: Sysinfo }> {
     // UUID alone cannot distinguish clones. Do not overwrite another device's
     // hardware info or apply its presets when the client omits the ID.
     const cloneIsolation = this.generalSettings.isDeviceCloneIsolationEnabled();
     if (cloneIsolation && !sysinfoDto.id) return { found: false };
+    // Keep the client-reported UUID before it is rewritten: a tombstone
+    // written before clone isolation was enabled is keyed by this raw value.
+    const clientUuid = sysinfoDto.uuid;
     if (sysinfoDto.id) {
       sysinfoDto = {
         ...sysinfoDto,
@@ -82,10 +95,15 @@ export class SysinfoService {
     });
 
     if (!peer) {
-      this.logger.debug(
-        `Device ${sysinfoDto.uuid} does not exist in the peers table, returning ID_NOT_FOUND`,
+      const tombstoned = await this.isTombstoned(
+        sysinfoDto.uuid,
+        clientUuid,
+        sysinfoDto.id,
       );
-      return { found: false };
+      this.logger.debug(
+        `Device ${sysinfoDto.uuid} does not exist in the peers table, returning ${tombstoned ? 'ID_DELETED' : 'ID_NOT_FOUND'}`,
+      );
+      return tombstoned ? { found: false, tombstoned: true } : { found: false };
     }
 
     // Look up the sysinfos table by uuid to see whether a record already exists
@@ -148,6 +166,29 @@ export class SysinfoService {
     await this.processPresetSettings(savedSysinfo, sysinfoDto);
 
     return { found: true, sysinfo: savedSysinfo };
+  }
+
+  /**
+   * Whether an unregistered device was deliberately deleted.
+   *
+   * The primary lookup uses the resolved Console key. The legacy lookup keeps
+   * tombstones written before clone isolation or UUID normalisation from being
+   * missed, mirroring the heartbeat guard.
+   */
+  private async isTombstoned(
+    uuid: string,
+    clientUuid: string,
+    id?: string,
+  ): Promise<boolean> {
+    const tombstone = await this.deviceTombstoneRepository.findOne({
+      where: { uuid },
+    });
+    if (tombstone) return true;
+    if (!id || clientUuid === uuid) return false;
+    const legacy = await this.deviceTombstoneRepository.findOne({
+      where: { uuid: clientUuid, deviceId: id },
+    });
+    return legacy !== null;
   }
 
   /**

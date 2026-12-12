@@ -62,15 +62,22 @@ describe('device presence comparison', () => {
     const peerRepository = {
       find: jest.fn().mockResolvedValue([]),
     };
+    const tombstoneRepository = {
+      find: jest.fn().mockResolvedValue([]),
+    };
     const serverManagement = {
       getPeerSnapshot: jest.fn().mockResolvedValue(peerSnapshot),
     };
     return {
       service: new DevicePresenceService(
         peerRepository as unknown as Repository<Peer>,
+        tombstoneRepository as unknown as Repository<
+          import('./entities/device-tombstone.entity').DeviceTombstone
+        >,
         serverManagement as unknown as ServerManagementService,
       ),
       peerRepository,
+      tombstoneRepository,
       serverManagement,
     };
   };
@@ -159,6 +166,32 @@ describe('device presence comparison', () => {
       anomaly_count: 4,
     });
     expect(peerRepository.find).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains hbbs-only entries that match a deleted-device tombstone', async () => {
+    const { service, peerRepository, tombstoneRepository } = create();
+    const peers = [
+      peer({ uuid: clientUuid('uuid-host-a'), id: 'host-a' }),
+      peer({ uuid: clientUuid('uuid-host-b'), id: 'host-b' }),
+    ];
+    peerRepository.find.mockResolvedValue(peers);
+    tombstoneRepository.find.mockResolvedValue([
+      { uuid: 'deleted-guid', deviceId: 'orphan', banned: true },
+    ]);
+
+    const result = await service.enrich(peers, onlineAfter, true);
+
+    // The device is still an anomaly, but the report now names the deletion
+    // as the likely cause and flags that the protocol ban was recorded.
+    expect(result.report?.mismatches.hbbs_only).toEqual({
+      count: 1,
+      device_ids: ['orphan'],
+      tombstoned: {
+        count: 1,
+        device_ids: ['orphan'],
+        banned_device_ids: ['orphan'],
+      },
+    });
   });
 
   it('does not attach a shared RustDesk ID to another device', async () => {

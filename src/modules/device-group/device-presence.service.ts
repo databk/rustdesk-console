@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Peer, PeerStatus } from '../../common/entities/peer.entity';
+import { DeviceTombstone } from './entities/device-tombstone.entity';
 import { isolatedDeviceUuid } from '../../common/utils/device-identity.util';
 import { normalizeDeviceUuid } from '../../common/utils/device-uuid.util';
 import {
@@ -32,6 +33,17 @@ export interface DevicePresenceView {
 export interface DevicePresenceMismatch {
   count: number;
   device_ids: string[];
+  /**
+   * Present only for `hbbs_only`: ids that match a deleted-device tombstone.
+   * The mismatch is still counted, but the deletion explains it and the
+   * operator can restore the device instead of debugging the network.
+   */
+  tombstoned?: {
+    count: number;
+    device_ids: string[];
+    /** Subset of `device_ids` whose tombstone recorded a protocol ban. */
+    banned_device_ids: string[];
+  };
 }
 
 export interface DevicePresenceReport {
@@ -101,6 +113,8 @@ export class DevicePresenceService {
   constructor(
     @InjectRepository(Peer)
     private readonly peerRepository: Repository<Peer>,
+    @InjectRepository(DeviceTombstone)
+    private readonly tombstoneRepository: Repository<DeviceTombstone>,
     private readonly serverManagement: ServerManagementService,
   ) {}
 
@@ -207,9 +221,23 @@ export class DevicePresenceService {
     const peers = await this.peerRepository.find({
       select: ['uuid', 'id', 'status', 'lastHeartbeat'],
     });
+    const tombstones = await this.tombstoneRepository.find({
+      select: ['uuid', 'deviceId', 'banned'],
+    });
     // Use the same exact matching as the per-device views so clone isolation
     // (derived Console key) does not show up as a false mismatch.
     const index = this.index(snapshot);
+    const tombstoneByUuid = new Map(
+      tombstones.map((tombstone) => [tombstone.uuid, tombstone]),
+    );
+    const tombstoneByDeviceId = new Map(
+      tombstones.map((tombstone) => [tombstone.deviceId, tombstone]),
+    );
+    const findTombstone = (entry: HbbsPeerSnapshotEntry) =>
+      tombstoneByDeviceId.get(entry.id) ??
+      (entry.uuid
+        ? tombstoneByUuid.get(normalizeDeviceUuid(entry.uuid))
+        : undefined);
     const consoleOnline = new Set(
       peers
         .filter(
@@ -237,10 +265,15 @@ export class DevicePresenceService {
     }
 
     const hbbsOnline = snapshot.peers.filter((peer) => peer.online);
-    const hbbsOnly = new Set(
-      hbbsOnline
-        .filter((peer) => !matchedHbbsIds.has(peer.id))
-        .map((peer) => peer.id),
+    const hbbsOnlyEntries = hbbsOnline.filter(
+      (peer) => !matchedHbbsIds.has(peer.id),
+    );
+    const hbbsOnly = new Set(hbbsOnlyEntries.map((peer) => peer.id));
+    const tombstonedOnline = hbbsOnlyEntries.filter(
+      (peer) => findTombstone(peer) !== undefined,
+    );
+    const bannedTombstonedOnline = tombstonedOnline.filter(
+      (peer) => findTombstone(peer)?.banned === true,
     );
 
     const hbbsMismatch = {
@@ -251,9 +284,20 @@ export class DevicePresenceService {
       count: consoleOnlineHbbsOffline.size,
       device_ids: sortIds(consoleOnlineHbbsOffline),
     };
-    const hbbsOnlyMismatch = {
+    const hbbsOnlyMismatch: DevicePresenceMismatch = {
       count: hbbsOnly.size,
       device_ids: sortIds(hbbsOnly),
+      ...(tombstonedOnline.length > 0
+        ? {
+            tombstoned: {
+              count: tombstonedOnline.length,
+              device_ids: sortIds(tombstonedOnline.map((peer) => peer.id)),
+              banned_device_ids: sortIds(
+                bannedTombstonedOnline.map((peer) => peer.id),
+              ),
+            },
+          }
+        : {}),
     };
 
     return {
