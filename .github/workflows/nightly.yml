@@ -139,7 +139,7 @@ jobs:
         run: |
           CHANGELOG_VERSION="${{ steps.changelog.outputs.version }}"
           DATE=$(date +%Y%m%d)
-          OPENWRT_VERSION="${CHANGELOG_VERSION}_pre.${DATE}"
+          OPENWRT_VERSION="${CHANGELOG_VERSION}_pre${DATE}"
           echo "openwrt_version=${OPENWRT_VERSION}" >> "$GITHUB_OUTPUT"
           echo "OpenWrt version: ${OPENWRT_VERSION}"
 
