@@ -134,7 +134,6 @@ jobs:
           # Delete existing local tag if it exists
           git tag -d nightly || true
 
-
       - name: Compute OpenWrt version
         id: openwrt_version
         run: |

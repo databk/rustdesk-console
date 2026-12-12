@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolveAssetPath } from '../common/utils/runtime-paths';
+import { STABLE_VERSION } from './manifest';
 export function readBuildInfo(): {
   version: string;
   sourceCommit: string;
@@ -16,10 +17,9 @@ export function readBuildInfo(): {
         'utf8',
       ),
     ) as { version: string; sourceCommit: string };
+    const baseVersion = metadata.version.replace(/(?:_pre\d+|-.+)$/, '');
     if (
-      /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:_pre\d+|-.+)?$/.test(
-        metadata.version,
-      ) &&
+      STABLE_VERSION.test(baseVersion) &&
       /^[a-f0-9]{40}$/.test(metadata.sourceCommit)
     )
       return {
