@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm';
 import { DATABASE_ENTITIES } from '../../database/entities';
 import { Peer, Sysinfo } from '../entities';
 import { isolatedDeviceUuid } from './device-identity.util';
+import { normalizeDeviceUuid } from './device-uuid.util';
 import { HeartbeatService } from '../../modules/heartbeat/heartbeat.service';
 import { HeartbeatCacheService } from '../../modules/heartbeat/services/heartbeat-cache.service';
 import { DisconnectStoreService } from '../../modules/heartbeat/services/disconnect-store.service';
@@ -239,6 +240,22 @@ describe('cloned client isolation (SQLite)', () => {
       await sysinfo.createSysinfo({ uuid, id: a, hostname: 'deleted' }),
     ).toEqual({ found: false, tombstoned: true });
     expect(await db.getRepository(Sysinfo).count()).toBe(0);
+  });
+
+  it('matches a normalized legacy tombstone after clone isolation', async () => {
+    const canonical = '550e8400-e29b-41d4-a716-446655440000';
+    const clientUuid = Buffer.from(canonical).toString('base64');
+    // Deletion happened before isolation: the tombstone is keyed by the
+    // canonical UUID, while the client still reports the base64 text.
+    await db
+      .getRepository(DeviceTombstone)
+      .save({ uuid: canonical, deviceId: a });
+
+    expect(await sysinfo.createSysinfo({ uuid: clientUuid, id: a })).toEqual({
+      found: false,
+      tombstoned: true,
+    });
+    expect(normalizeDeviceUuid(clientUuid)).toBe(canonical);
   });
 
   it('uses isolated device keys for connection audit correlation', async () => {

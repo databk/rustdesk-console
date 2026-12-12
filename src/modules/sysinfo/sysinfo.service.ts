@@ -171,9 +171,10 @@ export class SysinfoService {
   /**
    * Whether an unregistered device was deliberately deleted.
    *
-   * The primary lookup uses the resolved Console key. The legacy lookup keeps
-   * tombstones written before clone isolation or UUID normalisation from being
-   * missed, mirroring the heartbeat guard.
+   * The resolved Console key is checked first. The legacy lookups use the
+   * original client UUID (raw and normalized) together with the device ID, so
+   * tombstones written before clone isolation or UUID normalization are still
+   * honored without attaching to a different clone.
    */
   private async isTombstoned(
     uuid: string,
@@ -184,11 +185,23 @@ export class SysinfoService {
       where: { uuid },
     });
     if (tombstone) return true;
-    if (!id || clientUuid === uuid) return false;
-    const legacy = await this.deviceTombstoneRepository.findOne({
-      where: { uuid: clientUuid, deviceId: id },
-    });
-    return legacy !== null;
+    if (!id) return false;
+
+    if (clientUuid !== uuid) {
+      const rawLegacy = await this.deviceTombstoneRepository.findOne({
+        where: { uuid: clientUuid, deviceId: id },
+      });
+      if (rawLegacy) return true;
+    }
+
+    const normalizedClientUuid = normalizeDeviceUuid(clientUuid);
+    if (normalizedClientUuid !== uuid && normalizedClientUuid !== clientUuid) {
+      const normalizedLegacy = await this.deviceTombstoneRepository.findOne({
+        where: { uuid: normalizedClientUuid, deviceId: id },
+      });
+      if (normalizedLegacy) return true;
+    }
+    return false;
   }
 
   /**

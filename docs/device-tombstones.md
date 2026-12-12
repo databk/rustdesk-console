@@ -79,11 +79,15 @@ client points at this Console.
 ## Manual fallback
 
 Only use direct database access when the API and UI are unavailable. Back up
-the database first, then delete the row:
+the database first, then delete the row by its Console device key (`uuid`):
 
 ```sql
-DELETE FROM device_tombstones WHERE deviceId = '<id>';
+DELETE FROM device_tombstones WHERE uuid = '<console-device-key>';
 ```
+
+`deviceId` is not unique: replacement machines can reuse a freed ID, and
+multiple tombstones may then share it. Deleting by `uuid` removes only the
+selected device's tombstone, matching what the restore endpoint does.
 
 This bypasses the protocol ban cleanup; prefer **Restore** so the hbbs ban is
 lifted as well.

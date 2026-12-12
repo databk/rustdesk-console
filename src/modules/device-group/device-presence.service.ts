@@ -230,14 +230,28 @@ export class DevicePresenceService {
     const tombstoneByUuid = new Map(
       tombstones.map((tombstone) => [tombstone.uuid, tombstone]),
     );
-    const tombstoneByDeviceId = new Map(
-      tombstones.map((tombstone) => [tombstone.deviceId, tombstone]),
+    // Legacy tombstones must be scoped to the ID they were written for:
+    // a UUID-only match would mark a different clone or a replacement machine
+    // that reused the freed ID as deleted.
+    const tombstoneByIdentity = new Map(
+      tombstones.map((tombstone) => [
+        identityKey(tombstone.uuid, tombstone.deviceId),
+        tombstone,
+      ]),
     );
-    const findTombstone = (entry: HbbsPeerSnapshotEntry) =>
-      tombstoneByDeviceId.get(entry.id) ??
-      (entry.uuid
-        ? tombstoneByUuid.get(normalizeDeviceUuid(entry.uuid))
-        : undefined);
+    const findTombstone = (entry: HbbsPeerSnapshotEntry) => {
+      if (!entry.uuid) return undefined;
+      return (
+        // Clone-isolation key derived from the hbbs UUID and ID.
+        tombstoneByUuid.get(isolatedDeviceUuid(entry.uuid, entry.id)) ??
+        // Raw client UUID written before UUID normalization.
+        tombstoneByIdentity.get(identityKey(entry.uuid, entry.id)) ??
+        // Canonical UUID written after normalization but before isolation.
+        tombstoneByIdentity.get(
+          identityKey(normalizeDeviceUuid(entry.uuid), entry.id),
+        )
+      );
+    };
     const consoleOnline = new Set(
       peers
         .filter(
