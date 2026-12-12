@@ -72,10 +72,18 @@ jobs:
       - name: Build application
         run: npm run build
 
+      - name: Generate changelog
+        id: changelog
+        uses: TriPSs/conventional-changelog-action@v6
+        with:
+          tag-prefix: ''
+          skip-tag: 'true'
+          skip-commit: 'true'
+
       - name: Generate nightly version
         id: version
         run: |
-          BASE_VERSION=$(jq -r '.version' package.json)
+          BASE_VERSION="${{ steps.changelog.outputs.version }}"
           DATE=$(date +%Y%m%d)
           VERSION="${BASE_VERSION}-nightly.${DATE}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -125,14 +133,6 @@ jobs:
           git push origin --delete nightly || true
           # Delete existing local tag if it exists
           git tag -d nightly || true
-
-      - name: Generate changelog
-        id: changelog
-        uses: TriPSs/conventional-changelog-action@v6
-        with:
-          tag-prefix: ''
-          skip-tag: 'true'
-          skip-commit: 'true'
 
       - name: Compute OpenWrt version
         id: openwrt_version

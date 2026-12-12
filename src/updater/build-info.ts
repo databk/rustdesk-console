@@ -17,8 +17,9 @@ export function readBuildInfo(): {
         'utf8',
       ),
     ) as { version: string; sourceCommit: string };
+    const baseVersion = metadata.version.replace(/_pre\d+$/, '');
     if (
-      STABLE_VERSION.test(metadata.version) &&
+      STABLE_VERSION.test(baseVersion) &&
       /^[a-f0-9]{40}$/.test(metadata.sourceCommit)
     )
       return {
