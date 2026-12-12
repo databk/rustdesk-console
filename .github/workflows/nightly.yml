@@ -362,10 +362,11 @@ jobs:
           SDK_DIR=$(find . -maxdepth 1 -type d -name "openwrt-sdk-*" | head -1)
           echo "SDK_DIR=${SDK_DIR}" >> "$GITHUB_ENV"
 
-      - name: Update PKG_VERSION in OpenWrt Makefile
+      - name: Update PKG_VERSION in OpenWrt Makefiles
         run: |
           OPENWRT_VERSION=${{ needs.nightly.outputs.openwrt_version }}
           sed -i "s/PKG_VERSION:=.*/PKG_VERSION:=${OPENWRT_VERSION}/" openwrt/rustdesk-console/Makefile
+          sed -i "s/PKG_VERSION:=.*/PKG_VERSION:=${OPENWRT_VERSION}/" openwrt/luci-app-rustdesk-console/Makefile
 
       - name: Install LuCI feed and build packages
         run: |
