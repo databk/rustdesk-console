@@ -50,6 +50,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      openwrt_version: ${{ steps.openwrt_version.outputs.openwrt_version }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -132,6 +133,15 @@ jobs:
           tag-prefix: ''
           skip-tag: 'true'
           skip-commit: 'true'
+
+      - name: Compute OpenWrt version
+        id: openwrt_version
+        run: |
+          CHANGELOG_VERSION="${{ steps.changelog.outputs.version }}"
+          DATE=$(date +%Y%m%d)
+          OPENWRT_VERSION="${CHANGELOG_VERSION}_pre.${DATE}"
+          echo "openwrt_version=${OPENWRT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "OpenWrt version: ${OPENWRT_VERSION}"
 
       - name: Prepare release body
         env:
@@ -281,10 +291,10 @@ jobs:
         with:
           node-version-file: '.nvmrc'
 
-      - name: Set nightly version in package.json
+      - name: Set OpenWrt version in package.json
         run: |
-          VERSION=${{ needs.nightly.outputs.version }}
-          node -e "const pkg = require('./package.json'); pkg.version = '${VERSION}'; require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');"
+          OPENWRT_VERSION=${{ needs.nightly.outputs.openwrt_version }}
+          node -e "const pkg = require('./package.json'); pkg.version = '${OPENWRT_VERSION}'; require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');"
 
       - name: Build OpenWrt runtime bundle in Alpine container
         run: |
@@ -354,8 +364,8 @@ jobs:
 
       - name: Update PKG_VERSION in OpenWrt Makefile
         run: |
-          VERSION=${{ needs.nightly.outputs.version }}
-          sed -i "s/PKG_VERSION:=.*/PKG_VERSION:=${VERSION}/" openwrt/rustdesk-console/Makefile
+          OPENWRT_VERSION=${{ needs.nightly.outputs.openwrt_version }}
+          sed -i "s/PKG_VERSION:=.*/PKG_VERSION:=${OPENWRT_VERSION}/" openwrt/rustdesk-console/Makefile
 
       - name: Install LuCI feed and build packages
         run: |
@@ -377,11 +387,20 @@ jobs:
       - name: Collect APK packages
         run: |
           mkdir -p apk-output
-          find "$SDK_DIR/bin/packages" -name 'rustdesk-console-*.apk' \
-            -o -name 'luci-app-rustdesk-console-*.apk' \
+          # Rename backend APK to include architecture to avoid filename collisions
+          find "$SDK_DIR/bin/packages" -name 'rustdesk-console-*.apk' ! -name 'luci-*' \
             | while read -r apk; do
-              cp "$apk" apk-output/
+              base=$(basename "$apk")
+              new_name=$(echo "$base" | sed "s/^rustdesk-console-/rustdesk-console-${{ matrix.arch }}-/")
+              cp "$apk" "apk-output/$new_name"
             done
+          # LuCI APK is architecture-independent; only upload from x86_64 leg
+          if [ "${{ matrix.arch }}" = "x86_64" ]; then
+            find "$SDK_DIR/bin/packages" -name 'luci-app-rustdesk-console-*.apk' \
+              | while read -r apk; do
+                cp "$apk" apk-output/
+              done
+          fi
           ls -la apk-output/
 
       - name: Upload APK to release
