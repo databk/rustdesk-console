@@ -259,3 +259,135 @@ jobs:
           files: |
             rustdesk-console-${{ matrix.target }}.tar.gz
           fail_on_unmatched_files: false
+
+  openwrt-bundle:
+    name: Build OpenWrt bundle (${{ matrix.arch }})
+    needs: nightly
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-latest
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Set nightly version in package.json
+        run: |
+          VERSION=${{ needs.nightly.outputs.version }}
+          node -e "const pkg = require('./package.json'); pkg.version = '${VERSION}'; require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');"
+
+      - name: Build OpenWrt runtime bundle in Alpine container
+        run: |
+          docker run --rm \
+            -v "$PWD":/workspace \
+            -w /workspace \
+            -e SOURCE_COMMIT=${{ github.sha }} \
+            node:24-alpine \
+            sh -c 'apk add --no-cache python3 make g++ bash tar && npm ci && npm run build:openwrt && cd dist-sea && tar czf ../openwrt-bundle-${{ matrix.arch }}.tar.gz .'
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-bundle-${{ matrix.arch }}
+          path: openwrt-bundle-${{ matrix.arch }}.tar.gz
+          retention-days: 3
+
+  openwrt-package:
+    name: Build OpenWrt APK (${{ matrix.arch }})
+    needs: [nightly, openwrt-bundle]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            openwrt_target: x86-64
+            sdk_url: https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            web_asset: rustdesk-console-web-linux-x64-musl.tar.gz
+          - arch: aarch64
+            openwrt_target: armsr-armv8
+            sdk_url: https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-sdk-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst
+            web_asset: rustdesk-console-web-linux-arm64-musl.tar.gz
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Download backend bundle artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openwrt-bundle-${{ matrix.arch }}
+          path: backend-bundle
+
+      - name: Extract backend bundle
+        run: |
+          mkdir -p dist-sea
+          tar xzf backend-bundle/openwrt-bundle-${{ matrix.arch }}.tar.gz -C dist-sea
+
+      - name: Download web bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          WEB_VERSION=$(gh release list -R databk/rustdesk-console-web \
+            --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')
+          echo "Using web bundle version: ${WEB_VERSION}"
+          gh release download "${WEB_VERSION}" -R databk/rustdesk-console-web \
+            --pattern "${{ matrix.web_asset }}" --dir web-download
+          mkdir -p web
+          tar xzf "web-download/${{ matrix.web_asset }}" -C web
+
+      - name: Download and extract OpenWrt SDK
+        run: |
+          wget -q "${{ matrix.sdk_url }}" -O sdk.tar.zst
+          tar --zstd -xf sdk.tar.zst
+          SDK_DIR=$(find . -maxdepth 1 -type d -name "openwrt-sdk-*" | head -1)
+          echo "SDK_DIR=${SDK_DIR}" >> "$GITHUB_ENV"
+
+      - name: Update PKG_VERSION in OpenWrt Makefile
+        run: |
+          VERSION=${{ needs.nightly.outputs.version }}
+          sed -i "s/PKG_VERSION:=.*/PKG_VERSION:=${VERSION}/" openwrt/rustdesk-console/Makefile
+
+      - name: Install LuCI feed and build packages
+        run: |
+          cd "$SDK_DIR"
+          ./scripts/feeds update -a
+          ./scripts/feeds install luci-base
+
+          cp -r "$GITHUB_WORKSPACE/openwrt/rustdesk-console" package/
+          cp -r "$GITHUB_WORKSPACE/openwrt/luci-app-rustdesk-console" package/
+
+          make defconfig
+          make package/rustdesk-console/compile V=s \
+            CONSOLE_BUNDLE="$GITHUB_WORKSPACE/dist-sea" \
+            WEB_BUNDLE="$GITHUB_WORKSPACE/web"
+          make package/luci-app-rustdesk-console/compile V=s \
+            CONSOLE_BUNDLE="$GITHUB_WORKSPACE/dist-sea" \
+            WEB_BUNDLE="$GITHUB_WORKSPACE/web"
+
+      - name: Collect APK packages
+        run: |
+          mkdir -p apk-output
+          find "$SDK_DIR/bin/packages" -name 'rustdesk-console-*.apk' \
+            -o -name 'luci-app-rustdesk-console-*.apk' \
+            | while read -r apk; do
+              cp "$apk" apk-output/
+            done
+          ls -la apk-output/
+
+      - name: Upload APK to release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: nightly
+          files: |
+            apk-output/*.apk
+          fail_on_unmatched_files: false
