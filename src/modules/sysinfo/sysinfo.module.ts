@@ -9,6 +9,7 @@ import {
   AddressBookTag,
 } from '../address-book/entities';
 import { DeviceGroup } from '../device-group/entities/device-group.entity';
+import { DeviceTombstone } from '../device-group/entities/device-tombstone.entity';
 import { SettingsModule } from '../settings/settings.module';
 
 /**
@@ -33,6 +34,7 @@ import { SettingsModule } from '../settings/settings.module';
       AddressBookTag,
       DeviceGroup,
       Peer,
+      DeviceTombstone,
     ]),
     SettingsModule,
   ],

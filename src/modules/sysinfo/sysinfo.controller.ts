@@ -21,6 +21,9 @@ export class SysinfoController {
    *
    * Description:
    * - Check whether the device is registered in the peers table; returns ID_NOT_FOUND if not
+   * - Returns ID_DELETED when the device was deliberately deleted (tombstoned).
+   *   Native clients treat that token as non-retryable, so a deleted machine
+   *   stops re-uploading sysinfo every heartbeat and cannot trip the throttle.
    * - For registered devices, create or update the system info in the sysinfos table (operating system, hardware configuration, etc.)
    * - Supports automatic assignment of preset address books and device groups
    *
@@ -29,7 +32,7 @@ export class SysinfoController {
    * - Rate limiting enabled: at most 5 requests per minute
    *
    * @param sysinfoDto system info data transfer object containing device ID, token, and detailed system information
-   * @returns returns SYSINFO_UPDATED on success, or ID_NOT_FOUND if the device is not registered in the peers table
+   * @returns returns SYSINFO_UPDATED on success, ID_DELETED for a tombstoned device, or ID_NOT_FOUND if the device is not registered in the peers table
    */
   @Public()
   @Throttle({ default: { limit: 5, ttl: 60000 } })
@@ -37,6 +40,8 @@ export class SysinfoController {
   @Header('Content-Type', 'text/plain')
   async submitSysInfo(@Body() sysinfoDto: SysinfoDto): Promise<string> {
     const result = await this.sysinfoService.createSysinfo(sysinfoDto);
-    return result.found ? 'SYSINFO_UPDATED' : 'ID_NOT_FOUND';
+    if (result.found) return 'SYSINFO_UPDATED';
+    if (result.tombstoned) return 'ID_DELETED';
+    return 'ID_NOT_FOUND';
   }
 }

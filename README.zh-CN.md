@@ -771,6 +771,7 @@ map $http_upgrade $connection_upgrade {
 | [Managed system updates](docs/system-update.md) | 自动更新、备份、恢复 | English |
 | [Database migrations](docs/database-migrations.md) | SQLite/MySQL 迁移 | English |
 | [Clone isolation](docs/clone-isolation.md) | 克隆客户端隔离 | English |
+| [Deleted devices (tombstones)](docs/device-tombstones.md) | 已删除设备、墓碑字段与恢复流程 | English |
 | [User groups API](docs/user-groups-api.md) | 用户组 API 契约 | English |
 | [网页远控的角色授权与审计](docs/web-client-integration.zh-CN.md) | Web 客户端授权与审计 | 简体中文 |
 | [Web 客户端网关部署](deploy/web-client-gateway/README.zh-CN.md) | Nginx 与旁路处理 | 简体中文 |

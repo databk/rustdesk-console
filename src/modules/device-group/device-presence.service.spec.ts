@@ -62,15 +62,22 @@ describe('device presence comparison', () => {
     const peerRepository = {
       find: jest.fn().mockResolvedValue([]),
     };
+    const tombstoneRepository = {
+      find: jest.fn().mockResolvedValue([]),
+    };
     const serverManagement = {
       getPeerSnapshot: jest.fn().mockResolvedValue(peerSnapshot),
     };
     return {
       service: new DevicePresenceService(
         peerRepository as unknown as Repository<Peer>,
+        tombstoneRepository as unknown as Repository<
+          import('./entities/device-tombstone.entity').DeviceTombstone
+        >,
         serverManagement as unknown as ServerManagementService,
       ),
       peerRepository,
+      tombstoneRepository,
       serverManagement,
     };
   };
@@ -159,6 +166,99 @@ describe('device presence comparison', () => {
       anomaly_count: 4,
     });
     expect(peerRepository.find).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains hbbs-only entries that match a deleted-device tombstone', async () => {
+    const { service, peerRepository, tombstoneRepository } = create();
+    const peers = [
+      peer({ uuid: clientUuid('uuid-host-a'), id: 'host-a' }),
+      peer({ uuid: clientUuid('uuid-host-b'), id: 'host-b' }),
+    ];
+    peerRepository.find.mockResolvedValue(peers);
+    tombstoneRepository.find.mockResolvedValue([
+      {
+        uuid: clientUuid('uuid-orphan'),
+        deviceId: 'orphan',
+        banned: true,
+      },
+    ]);
+
+    const result = await service.enrich(peers, onlineAfter, true);
+
+    // The device is still an anomaly, but the report now names the deletion
+    // as the likely cause and flags that the protocol ban was recorded.
+    expect(result.report?.mismatches.hbbs_only).toEqual({
+      count: 1,
+      device_ids: ['orphan'],
+      tombstoned: {
+        count: 1,
+        device_ids: ['orphan'],
+        banned_device_ids: ['orphan'],
+      },
+    });
+  });
+
+  it('matches clone-isolation tombstone keys for hbbs-only entries', async () => {
+    const { service, peerRepository, tombstoneRepository } = create();
+    peerRepository.find.mockResolvedValue([]);
+    tombstoneRepository.find.mockResolvedValue([
+      {
+        uuid: isolatedDeviceUuid(clientUuid('uuid-orphan'), 'orphan'),
+        deviceId: 'orphan',
+        banned: false,
+      },
+    ]);
+
+    const result = await service.enrich([], onlineAfter, true);
+
+    expect(result.report?.mismatches.hbbs_only.tombstoned).toMatchObject({
+      count: 1,
+      device_ids: ['orphan'],
+      banned_device_ids: [],
+    });
+  });
+
+  it('does not apply a tombstone to a replacement machine that reused its ID', async () => {
+    const { service, peerRepository, tombstoneRepository } = create({
+      available: true,
+      checked_at: snapshot.checked_at,
+      peers: [
+        entry({
+          id: 'host-a',
+          uuid: clientUuid('uuid-replacement'),
+          online: true,
+        }),
+      ],
+    });
+    peerRepository.find.mockResolvedValue([]);
+    // The deleted device was U/host-a; the online entry is V/host-a.
+    tombstoneRepository.find.mockResolvedValue([
+      { uuid: clientUuid('uuid-deleted'), deviceId: 'host-a', banned: true },
+    ]);
+
+    const result = await service.enrich([], onlineAfter, true);
+
+    expect(result.report?.mismatches.hbbs_only.count).toBe(1);
+    expect(result.report?.mismatches.hbbs_only.tombstoned).toBeUndefined();
+  });
+
+  it('does not apply a clone tombstone to a sibling clone with the same UUID', async () => {
+    const sharedUuid = clientUuid('uuid-shared');
+    const { service, peerRepository, tombstoneRepository } = create({
+      available: true,
+      checked_at: snapshot.checked_at,
+      peers: [entry({ id: 'host-b', uuid: sharedUuid, online: true })],
+    });
+    peerRepository.find.mockResolvedValue([]);
+    // Only host-a was deleted, but host-b shares the client UUID.
+    tombstoneRepository.find.mockResolvedValue([
+      { uuid: sharedUuid, deviceId: 'host-a', banned: true },
+    ]);
+
+    const result = await service.enrich([], onlineAfter, true);
+
+    expect(result.report?.mismatches.hbbs_only.count).toBe(1);
+    expect(result.report?.mismatches.hbbs_only.tombstoned).toBeUndefined();
   });
 
   it('does not attach a shared RustDesk ID to another device', async () => {
