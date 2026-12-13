@@ -19,7 +19,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { createReadStream, existsSync, statSync } from 'fs';
-import { basename } from 'path';
+import { basename, extname } from 'path';
 import { CustomClientService } from './custom-client.service';
 import { CustomClientSettingsService } from './services/custom-client-settings.service';
 import { CustomClientLogoService } from './services/custom-client-logo.service';
@@ -162,6 +162,35 @@ export class CustomClientController {
   @UseGuards(AdminGuard)
   listLogos() {
     return this.logoService.listLogos();
+  }
+
+  @Get('logos/:filename')
+  @UseGuards(AdminGuard)
+  async downloadLogo(
+    @Param('filename') filename: string,
+    @Res() res: Response,
+  ) {
+    const filePath = this.logoService.getLogoPath(filename);
+    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
+      throw new NotFoundException('Logo file not found');
+    }
+    const stat = statSync(filePath);
+    res.setHeader(
+      'Content-Type',
+      extname(filePath).toLowerCase() === '.ico' ? 'image/x-icon' : 'image/png',
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Length', stat.size);
+    const stream = createReadStream(filePath);
+    stream.on('error', () => {
+      if (res.headersSent) {
+        res.destroy();
+      } else {
+        res.removeHeader('Content-Length');
+        res.status(500).end();
+      }
+    });
+    stream.pipe(res);
   }
 
   @Post('logos/:filename')
