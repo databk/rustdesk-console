@@ -1,5 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { Public } from '../auth/decorators/public.decorator';
+import { User } from '../user/entities/user.entity';
 import { GeneralSettingsService } from './services/general-settings.service';
 
 /**
@@ -10,11 +13,21 @@ import { GeneralSettingsService } from './services/general-settings.service';
 export class FrontendSettingsController {
   constructor(
     private readonly generalSettingsService: GeneralSettingsService,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
   ) {}
 
   @Public()
   @Get()
-  getSettings() {
-    return this.generalSettingsService.getFrontendSettings();
+  async getSettings() {
+    const [settings, owners] = await Promise.all([
+      this.generalSettingsService.getFrontendSettings(),
+      this.userRepository.count({ where: { isAdmin: true } }),
+    ]);
+
+    return {
+      ...settings,
+      setupRequired: owners === 0,
+    };
   }
 }

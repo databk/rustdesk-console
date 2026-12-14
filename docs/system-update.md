@@ -8,8 +8,9 @@ initiates an upgrade without an administrator request.
 ## Docker installations
 
 Place `docker-compose.yml` and a protected `.env` in a directory on the Linux
-Docker host, set unique `JWT_SECRET` and `ADMIN_PASSWORD` values, and run
-`docker compose up -d`.
+Docker host, set a unique `JWT_SECRET`, and run `docker compose up -d`. Open
+`http://<host>:21114/setup` to create the administrator account. `ADMIN_PASSWORD`
+is an optional, deprecated unattended bootstrap.
 
 By default, this starts only two containers (`rustdesk-console` and
 `rustdesk-console-web`) with **no `/var/run/docker.sock` mount** and no
@@ -245,7 +246,9 @@ Python, SQLite, MySQL/MariaDB clients and flock through apt-get, dnf or apk; ver
 both bundles; creates the application account; and installs backend, web, updater
 and job services. Existing data, configuration, service files and release links
 are rejected. No arbitrary service or old installation is automatically adopted.
-Initial credentials remain in root-only `/etc/rustdesk-console/backend.env`.
+Initial administrator accounts are created from the web UI at
+`http://<host>:21114/setup`; configuration remains in root-only
+`/etc/rustdesk-console/backend.env`.
 
 | Path                                                   | Purpose                                          |
 | ------------------------------------------------------ | ------------------------------------------------ |

@@ -86,10 +86,11 @@ The web frontend uses port **21114**. The API uses **127.0.0.1:21120**. Both are
 configurable; neither should overlap another service. The backend supports `HOST`
 explicitly. The default web bind is loopback until configured.
 
-The initial username is `databk`. First start creates a random initial password
-and JWT secret in `/etc/rustdesk-console/credentials` (root-only, mode 0600).
-Changing this file later does not reset an existing user's password. Use the
-Console account settings to change it after login.
+The initial administrator is created from the web UI. Open the Console, complete
+the setup form, and use the account you choose. First start generates only the
+JWT secret in `/etc/rustdesk-console/credentials` (root-only, mode 0600).
+Changing this file later does not reset an existing user's password; use the
+Console account settings or complete setup again only on a fresh database.
 
 Data defaults to `/srv/rustdesk-console`, owned by the dedicated service account.
 Unlike OpenWrt's usual `/var -> /tmp`, this is persistent on the root filesystem.

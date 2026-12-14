@@ -22,7 +22,7 @@ assert.equal(backendEnv.PORT, '21120');
 assert.equal(backendEnv.DATA_DIR, '/srv/rustdesk-console');
 assert.equal(backendEnv.DB_TYPE, 'sqlite');
 assert.equal(backendEnv.JWT_SECRET.length, 64);
-assert.equal(backendEnv.ADMIN_PASSWORD.length, 48);
+assert.equal(backendEnv.ADMIN_PASSWORD, undefined);
 assert.equal(backendEnv.NODE_OPTIONS, '--max-old-space-size=128');
 assert.equal(webEnv.BACKEND_URL, 'http://127.0.0.1:21120');
 const user = readFileSync('/etc/passwd', 'utf8')
@@ -51,10 +51,12 @@ for (const file of [
 ]) {
   assert.equal(statSync(file).mode & 0o777, 0o644);
 }
+const runtimeEnv = { ...process.env, ...backendEnv };
+delete runtimeEnv.ADMIN_PASSWORD;
 execFileSync(
   '/usr/lib/rustdesk-console/backend/rustdesk-console',
   ['self-test'],
-  { ...options, env: { ...process.env, ...backendEnv }, stdio: 'inherit' },
+  { ...options, env: runtimeEnv, stdio: 'inherit' },
 );
 
 let owner;
@@ -62,7 +64,7 @@ for (let cycle = 0; cycle < 2; cycle++) {
   let output = '';
   const backend = spawn('/usr/libexec/rustdesk-console-run', [], {
     ...options,
-    env: { ...process.env, ...backendEnv },
+    env: runtimeEnv,
   });
   const web = spawn('/usr/lib/rustdesk-console/web/rustdesk-console-web', [], {
     ...options,
@@ -107,14 +109,28 @@ for (let cycle = 0; cycle < 2; cycle++) {
       ).text(),
       /<html/i,
     );
+    const admin = {
+      username: 'setup-admin',
+      password: 'openwrt-setup-password',
+    };
+    const frontendSettings = await (
+      await fetch('http://127.0.0.1:21114/api/settings/frontend', {
+        signal: AbortSignal.timeout(15000),
+      })
+    ).json();
+    assert.equal(frontendSettings.setupRequired, cycle === 0);
+    const setup = await fetch('http://127.0.0.1:21114/api/setup', {
+      signal: AbortSignal.timeout(15000),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(admin),
+    });
+    assert.equal(setup.status, cycle === 0 ? 200 : 409);
     const login = await fetch('http://127.0.0.1:21114/api/login', {
       signal: AbortSignal.timeout(15000),
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        username: 'databk',
-        password: backendEnv.ADMIN_PASSWORD,
-      }),
+      body: JSON.stringify(admin),
     });
     assert.equal(login.status, 200);
     const session = await login.json();

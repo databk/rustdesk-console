@@ -14,7 +14,7 @@ return view.extend({
 		var instances = (data[1]['rustdesk-console'] || {}).instances || {};
 		var running = instances.backend && instances.backend.running && instances.web && instances.web.running;
 		var m = new form.Map('rustdesk-console', _('RustDesk Console'),
-			_('Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. Initial username: databk; the generated password is in /etc/rustdesk-console/credentials.'));
+			_('Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. On first start, open the Console and complete setup to create the administrator account.'));
 		var s = m.section(form.NamedSection, 'main', 'console');
 		s.anonymous = true;
 		var o = s.option(form.DummyValue, '_status', _('Status'));

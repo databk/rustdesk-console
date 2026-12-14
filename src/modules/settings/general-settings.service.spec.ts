@@ -311,6 +311,33 @@ describe('general settings HTTP contract', () => {
     );
   });
 
+  it('reports setupRequired from the owner count', async () => {
+    const frontendSettings = {
+      watermarkEnabled: true,
+      defaultLanguage: 'en-US',
+      webauthnEnabled: false,
+    };
+    const generalSettingsService = {
+      getFrontendSettings: jest.fn().mockResolvedValue(frontendSettings),
+    };
+    const userRepository = { count: jest.fn().mockResolvedValue(0) };
+    const controller = new FrontendSettingsController(
+      generalSettingsService as never,
+      userRepository as never,
+    );
+
+    await expect(controller.getSettings()).resolves.toEqual({
+      ...frontendSettings,
+      setupRequired: true,
+    });
+
+    userRepository.count.mockResolvedValue(1);
+    await expect(controller.getSettings()).resolves.toEqual({
+      ...frontendSettings,
+      setupRequired: false,
+    });
+  });
+
   it('exposes frontend settings publicly', () => {
     const frontendHandler = Object.getOwnPropertyDescriptor(
       FrontendSettingsController.prototype,

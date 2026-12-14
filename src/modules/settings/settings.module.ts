@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { User } from '../user/entities/user.entity';
 import { SystemSetting } from './entities/system-setting.entity';
 import { SettingsController } from './settings.controller';
 import { SmtpSettingsService } from './services/smtp-settings.service';
@@ -19,7 +20,7 @@ import { AdminGuard } from '../../common/guards/admin.guard';
  * - GeneralSettingsService(for use by other modules such as AuditModule / AuthModule)
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([SystemSetting])],
+  imports: [TypeOrmModule.forFeature([SystemSetting, User])],
   controllers: [
     SettingsController,
     GeneralSettingsController,

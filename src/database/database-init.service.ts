@@ -83,25 +83,25 @@ export class DatabaseInitService implements OnModuleInit {
       return;
     }
 
-    const adminUsername = 'databk';
-    const adminEmail = 'databk@github.com';
     const configuredPassword = process.env.ADMIN_PASSWORD;
-    const adminPassword = configuredPassword ?? 'databk';
-    if (adminPassword.length === 0) {
-      throw new Error('ADMIN_PASSWORD must not be empty');
+    if (configuredPassword === undefined || configuredPassword === '') {
+      this.logger.warn(
+        'No administrator account exists. Complete first-run setup at /setup in the web UI, or set ADMIN_PASSWORD to create the legacy owner automatically.',
+      );
+      return;
     }
 
-    if (configuredPassword === undefined) {
-      this.logger.warn(
-        'ADMIN_PASSWORD is not set; using the legacy default. Please change it immediately after first login!',
-      );
-    }
+    const adminUsername = 'databk';
+    const adminEmail = 'databk@github.com';
+    this.logger.warn(
+      'ADMIN_PASSWORD bootstrap is deprecated; creating the legacy "databk" owner. Prefer first-run setup in the web UI.',
+    );
 
     const admin = this.userRepository.create({
       guid: uuidv4(),
       username: adminUsername,
       email: adminEmail,
-      password: await bcrypt.hash(adminPassword, 10),
+      password: await bcrypt.hash(configuredPassword, 10),
       status: UserStatus.ACTIVE,
       isAdmin: true,
       note: 'Default administrator account',

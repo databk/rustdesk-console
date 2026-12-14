@@ -72,38 +72,37 @@ describe('DatabaseInitService initial owner password', () => {
     expect(bcrypt.getRounds(owner.password!)).toBe(10);
     expect(userRepository.save).toHaveBeenCalledTimes(1);
     expect(userRepository.save).toHaveBeenCalledWith(owner);
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      'ADMIN_PASSWORD bootstrap is deprecated; creating the legacy "databk" owner. Prefer first-run setup in the web UI.',
+    );
     const logs = JSON.stringify([log.mock.calls, warn.mock.calls]);
     expect(logs).not.toContain(password.trim());
     expect(logs).not.toContain(owner.password);
   });
 
-  it('retains the legacy fallback only when ADMIN_PASSWORD is absent', async () => {
+  it('leaves the database uninitialized when ADMIN_PASSWORD is absent', async () => {
     const { service, userRepository } = createService();
 
     await service.onModuleInit();
 
-    const owner = userRepository.create.mock.calls[0][0];
-    expect(await bcrypt.compare('databk', owner.password!)).toBe(true);
-    expect(bcrypt.getRounds(owner.password!)).toBe(10);
-    expect(userRepository.save).toHaveBeenCalledWith(owner);
+    expect(userRepository.create).not.toHaveBeenCalled();
+    expect(userRepository.save).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
-      'ADMIN_PASSWORD is not set; using the legacy default. Please change it immediately after first login!',
+      'No administrator account exists. Complete first-run setup at /setup in the web UI, or set ADMIN_PASSWORD to create the legacy owner automatically.',
     );
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('databk');
   });
 
-  it('rejects an explicitly empty password before creating an owner', async () => {
+  it('treats an explicitly empty password as unset instead of crashing startup', async () => {
     process.env.ADMIN_PASSWORD = '';
     const { service, userRepository } = createService();
 
-    await expect(service.onModuleInit()).rejects.toThrow(
-      'ADMIN_PASSWORD must not be empty',
-    );
+    await service.onModuleInit();
 
     expect(userRepository.create).not.toHaveBeenCalled();
     expect(userRepository.save).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      'No administrator account exists. Complete first-run setup at /setup in the web UI, or set ADMIN_PASSWORD to create the legacy owner automatically.',
+    );
   });
 
   it.each([undefined, '', 'replacement-secret-sentinel'])(
