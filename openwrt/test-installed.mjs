@@ -22,7 +22,6 @@ assert.equal(backendEnv.PORT, '21120');
 assert.equal(backendEnv.DATA_DIR, '/srv/rustdesk-console');
 assert.equal(backendEnv.DB_TYPE, 'sqlite');
 assert.equal(backendEnv.JWT_SECRET.length, 64);
-assert.equal(backendEnv.ADMIN_PASSWORD, undefined);
 assert.equal(backendEnv.NODE_OPTIONS, '--max-old-space-size=128');
 assert.equal(webEnv.BACKEND_URL, 'http://127.0.0.1:21120');
 const user = readFileSync('/etc/passwd', 'utf8')
@@ -52,7 +51,6 @@ for (const file of [
   assert.equal(statSync(file).mode & 0o777, 0o644);
 }
 const runtimeEnv = { ...process.env, ...backendEnv };
-delete runtimeEnv.ADMIN_PASSWORD;
 execFileSync(
   '/usr/lib/rustdesk-console/backend/rustdesk-console',
   ['self-test'],

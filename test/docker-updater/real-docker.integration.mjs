@@ -229,7 +229,6 @@ test('real Docker Engine: maintenance fence HTTP 503, contract guardrails, upgra
     '-l', 'com.docker.compose.service=rustdesk-console',
     '-l', `com.docker.compose.image=${backendV1Id}`,
     '-e', 'JWT_SECRET=real-docker-ci-secret-12345',
-    '-e', 'ADMIN_PASSWORD=AdminCiPassword123!',
     '-e', 'DB_TYPE=sqlite',
     '-e', 'DB_MIGRATE_ON_START=1',
     '-e', 'SYSTEM_UPDATE_SOCKET=/run/rustdesk-console-updater/control.sock',
@@ -274,6 +273,22 @@ test('real Docker Engine: maintenance fence HTTP 503, contract guardrails, upgra
   assert.equal(healthJson.version, '1.12.1');
   assert.equal(healthJson.ready, true);
 
+  const admin = {
+    username: 'ci-admin',
+    email: 'ci-admin@example.com',
+    password: 'AdminCiPassword123!',
+  };
+  const setup = await fetch(`http://127.0.0.1:${apiHostPort}/api/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(admin),
+  });
+  assert.equal(
+    setup.status,
+    200,
+    `Expected first-run setup to succeed, got ${setup.status}`,
+  );
+
   // Wait for updater IPC to come up.
   let ipcReady = false;
   for (let i = 0; i < 60; i++) {
@@ -300,7 +315,10 @@ test('real Docker Engine: maintenance fence HTTP 503, contract guardrails, upgra
   const blockedWrite = await fetch(`http://127.0.0.1:${apiHostPort}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'databk', password: 'AdminCiPassword123!' }),
+    body: JSON.stringify({
+      username: admin.username,
+      password: admin.password,
+    }),
   });
   assert.equal(blockedWrite.status, 503, 'Business requests must return 503 during maintenance');
   const blockedBody = await blockedWrite.json();
@@ -317,7 +335,10 @@ test('real Docker Engine: maintenance fence HTTP 503, contract guardrails, upgra
   const normalLogin = await fetch(`http://127.0.0.1:${apiHostPort}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: 'databk', password: 'AdminCiPassword123!' }),
+    body: JSON.stringify({
+      username: admin.username,
+      password: admin.password,
+    }),
   });
   assert.equal(
     normalLogin.status,

@@ -20,7 +20,6 @@ const env = {
   DATA_DIR: data,
   DB_TYPE: 'sqlite',
   JWT_SECRET: randomBytes(32).toString('hex'),
-  ADMIN_PASSWORD: randomBytes(24).toString('hex'),
   HOST: '127.0.0.1',
 };
 let server;

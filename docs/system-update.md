@@ -9,8 +9,10 @@ initiates an upgrade without an administrator request.
 
 Place `docker-compose.yml` and a protected `.env` in a directory on the Linux
 Docker host, set a unique `JWT_SECRET`, and run `docker compose up -d`. Open
-`http://<host>:21114/setup` to create the administrator account. `ADMIN_PASSWORD`
-is an optional, deprecated unattended bootstrap.
+`http://<host>:21114/setup` to create the administrator account. Restrict access
+to port `21114` (for example to localhost or a trusted LAN) until first-run setup
+is complete; anyone who can reach `/setup` first can create the administrator.
+Open access only after setup is complete.
 
 By default, this starts only two containers (`rustdesk-console` and
 `rustdesk-console-web`) with **no `/var/run/docker.sock` mount** and no
@@ -248,7 +250,9 @@ and job services. Existing data, configuration, service files and release links
 are rejected. No arbitrary service or old installation is automatically adopted.
 Initial administrator accounts are created from the web UI at
 `http://<host>:21114/setup`; configuration remains in root-only
-`/etc/rustdesk-console/backend.env`.
+`/etc/rustdesk-console/backend.env`. Restrict access to port `21114` until setup
+is complete, because anyone who can reach `/setup` first can create the
+administrator account; open access only after setup.
 
 | Path                                                   | Purpose                                          |
 | ------------------------------------------------------ | ------------------------------------------------ |

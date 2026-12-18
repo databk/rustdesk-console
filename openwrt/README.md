@@ -35,7 +35,10 @@ final APK after this transformation, not just its input bundle.
    database migration and HTTP health checks against the resulting launcher.
 2. Download and verify the matching musl release bundle from
    [rustdesk-console-web](https://github.com/databk/rustdesk-console-web/releases).
-   The tested frontend is **1.7.0**. Extract it separately.
+   The frontend must support first-run setup: its bundle's `build-info.json`
+   must include `"first-run-setup"` in `features` (older releases such as
+   **1.7.0** do not have a `/setup` page). Package validation rejects bundles
+   without it. Extract it separately.
 3. Use the official SDK for the intended OpenWrt release and architecture. Copy
    `rustdesk-console/` and `luci-app-rustdesk-console/` into its `package/`
    directory. Install the SDK's LuCI feed if building from a clean SDK.
@@ -51,8 +54,9 @@ final APK after this transformation, not just its input bundle.
 SDK paths must not contain spaces. `Dockerfile.sdk` supplies a Debian build
 environment; use a Docker volume for the SDK and mount Windows sources as input.
 The SDK supplies package architecture, libc/libgcc/libstdcpp dependency names,
-conffiles and service lifecycle scripts. Bundle metadata and ELF architecture
-are checked before packaging. Backend version must match `PKG_VERSION`.
+conffiles and service lifecycle scripts. Bundle metadata, ELF architecture and
+web setup capability (`first-run-setup` in the web `build-info.json`) are checked
+before packaging. Backend version must match `PKG_VERSION`.
 
 ## Install and configure
 
@@ -86,9 +90,13 @@ The web frontend uses port **21114**. The API uses **127.0.0.1:21120**. Both are
 configurable; neither should overlap another service. The backend supports `HOST`
 explicitly. The default web bind is loopback until configured.
 
-The initial administrator is created from the web UI. Open the Console, complete
-the setup form, and use the account you choose. First start generates only the
-JWT secret in `/etc/rustdesk-console/credentials` (root-only, mode 0600).
+The initial administrator is created from the web UI. Before starting the
+service, restrict access to the web port to trusted clients (for example via a
+firewall rule): anyone who can reach the router's web address before setup
+completes can create the administrator account. Open the Console promptly,
+complete the setup form, and use the account you choose before allowing the
+intended LAN clients. First start generates only the JWT secret in
+`/etc/rustdesk-console/credentials` (root-only, mode 0600).
 Changing this file later does not reset an existing user's password; use the
 Console account settings or complete setup again only on a fresh database.
 

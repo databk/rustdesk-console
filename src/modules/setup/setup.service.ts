@@ -141,9 +141,13 @@ export class SetupService {
   /**
    * Claims first-run setup by inserting a marker row inside the setup
    * transaction. The primary key makes the claim atomic across replicas, so at
-   * most one installation attempt can create the owner. A pre-existing marker
-   * means setup already completed (or was completed on a database whose owner
-   * rows were later removed manually); recover such a database by deleting the
+   * most one installation attempt can create the owner. This is required even
+   * though no administrator is created at startup: SQLite has a partial unique
+   * index for owners, but MySQL/MariaDB does not support one, so without the
+   * marker concurrent `POST /api/setup` requests could each pass the owner
+   * check and create separate owners. A pre-existing marker means setup already
+   * completed (or was completed on a database whose owner rows were later
+   * removed manually); recover such a database by deleting the
    * `setup.completedAt` row and the stale owner state before retrying.
    */
   private async claimSetup(
