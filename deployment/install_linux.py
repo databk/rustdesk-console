@@ -389,7 +389,7 @@ def main():
             (ROOT / ('current-' + component)).symlink_to(destination, target_is_directory=True)
         (ROOT / 'current-updater').symlink_to(ROOT / 'releases/backend' / current['backend']['version'], target_is_directory=True)
         github_token = values.pop('GITHUB_TOKEN', '').strip()
-        values.update({'DATA_DIR': str(DATA), 'PORT': str(port), 'NODE_ENV': 'production',
+        values.update({'DATA_DIR': str(DATA), 'PORT': str(port), 'HOST': '127.0.0.1', 'NODE_ENV': 'production',
                        'SYSTEM_UPDATE_SOCKET': str(IPC / 'control.sock'), 'SYSTEM_UPDATE_MAINTENANCE_FILE': str(MAINTENANCE / 'maintenance.json')})
         write_environment(CONFIG / 'backend.env', values)
         write_environment(CONFIG / 'web.env', {'PORT': '21114', 'BACKEND_URL': f'http://127.0.0.1:{port}', 'BIND_ADDR': '0.0.0.0'})

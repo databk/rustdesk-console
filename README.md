@@ -112,7 +112,7 @@ docker compose up -d
 
 By default this starts two containers (`rustdesk-console` backend and `rustdesk-console-web` web UI). Open `http://localhost:21114` and complete the first-run setup to create the administrator account. Update manually with `docker compose pull && docker compose up -d` (version checks and release notes stay active in the UI, and startup never auto-upgrades). Expand the sections below for optional services or custom registries; run `docker compose up -d` again after editing `.env`.
 
-> If setup reports that the console is already initialized but no administrator can sign in (for example after the owner row was deleted manually), back up the database, remove the `setup.completedAt` row from `system_settings`, and reload `/setup`. Do not delete this marker to reset an existing administrator password.
+> If setup reports that the console is already initialized but no administrator can sign in (for example after the owner row was deleted manually), back up the database, restrict access to port `21114` again until setup finishes, remove the `setup.completedAt` row from `system_settings`, and reload `/setup`. Anyone who can reach `/setup` first can create the replacement administrator. Do not delete this marker to reset an existing administrator password.
 
 <details>
 <summary>Optional: WebUI one-click updates (<code>updater</code> profile)</summary>
@@ -196,6 +196,8 @@ See [Managed system updates](docs/system-update.md), [Server management](docs/se
 
 This manual layout uses the original version check and manual update process. Use the standard Compose deployment above for managed system updates.
 
+Before starting, restrict access to port `21114` until first-run setup at `/setup` is complete; anyone who can reach the setup page first can create the administrator account. Open access only after setup is complete.
+
 ```bash
 docker network create rustdesk-net
 
@@ -214,15 +216,13 @@ docker run -d \
   databk/rustdesk-console-web:latest
 ```
 
-Restrict access to port `21114` until first-run setup at `/setup` is complete; anyone who can reach the setup page first can create the administrator account.
-
 </details>
 
 ### Pre-built Binaries
 
 Each release ships complete Single Executable Application (SEA) archives for Linux (x64/arm64), Windows (x64), and macOS (x64/arm64). Download the archive matching your CPU and, on Linux, libc from the [Releases page](https://github.com/databk/rustdesk-console/releases), and verify its published SHA-256. Preserve the full extracted directory, including native modules and templates; no separate Node.js runtime is required.
 
-For a fresh standard Linux installation booted with systemd, run `sudo ./deployment/install-linux.sh` from the extracted backend bundle. It installs the backend, frontend, required tools and updater service together. After installation, open `http://<host>:21114/setup` to create the administrator account. Restrict access to port `21114` until setup is complete; anyone who can reach `/setup` first can create the administrator. See [the installation and recovery guide](docs/system-update.md#standard-linux-installation) for configuration.
+For a fresh standard Linux installation booted with systemd, restrict access to port `21114` (for example to localhost or a trusted LAN) before running the installer, and keep it restricted until first-run setup at `/setup` is complete; anyone who can reach `/setup` first can create the administrator account. Run `sudo ./deployment/install-linux.sh` from the extracted backend bundle; it installs the backend, frontend, required tools and updater service together and binds the backend to loopback. After installation, open `http://<host>:21114/setup` to create the administrator account, then open access as needed. See [the installation and recovery guide](docs/system-update.md#standard-linux-installation) for configuration.
 
 Direct executable launches, source deployments and Windows/macOS installations retain manual updates.
 For a manual launch, run `./rustdesk-console migrate` before starting the executable. Back up an existing database before upgrading; see [database migrations](docs/database-migrations.md).

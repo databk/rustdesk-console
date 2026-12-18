@@ -7,12 +7,13 @@ initiates an upgrade without an administrator request.
 
 ## Docker installations
 
-Place `docker-compose.yml` and a protected `.env` in a directory on the Linux
-Docker host, set a unique `JWT_SECRET`, and run `docker compose up -d`. Open
-`http://<host>:21114/setup` to create the administrator account. Restrict access
-to port `21114` (for example to localhost or a trusted LAN) until first-run setup
-is complete; anyone who can reach `/setup` first can create the administrator.
-Open access only after setup is complete.
+Before starting the deployment, restrict access to port `21114` (for example to
+localhost or a trusted LAN) until first-run setup at `/setup` is complete;
+anyone who can reach `/setup` first can create the administrator account. Open
+access only after setup is complete. Place `docker-compose.yml` and a protected
+`.env` in a directory on the Linux Docker host, set a unique `JWT_SECRET`, and
+run `docker compose up -d`. Open `http://<host>:21114/setup` to create the
+administrator account.
 
 By default, this starts only two containers (`rustdesk-console` and
 `rustdesk-console-web`) with **no `/var/run/docker.sock` mount** and no
@@ -239,9 +240,13 @@ interrupted during handover (upgrades still incur planned application downtime):
 ## Standard Linux installation
 
 Download the complete official backend archive matching the host CPU and libc,
-verify its SHA-256, extract it, and run `sudo ./deployment/install-linux.sh`.
-Optional arguments are `--backend-tag`, `--web-tag` and `--config` with a protected
-initial `KEY=value` file. Releases must be stable, complete and mutually compatible.
+verify its SHA-256, and extract it. Before running the installer, restrict
+access to port `21114` (for example to localhost or a trusted LAN) until
+first-run setup at `/setup` is complete; anyone who can reach `/setup` first
+can create the administrator account. Open access only after setup is complete.
+Run `sudo ./deployment/install-linux.sh`. Optional arguments are
+`--backend-tag`, `--web-tag` and `--config` with a protected initial `KEY=value`
+file. Releases must be stable, complete and mutually compatible.
 
 The installer requires a fresh Linux host layout booted with systemd. It prepares
 Python, SQLite, MySQL/MariaDB clients and flock through apt-get, dnf or apk; verifies
@@ -250,9 +255,8 @@ and job services. Existing data, configuration, service files and release links
 are rejected. No arbitrary service or old installation is automatically adopted.
 Initial administrator accounts are created from the web UI at
 `http://<host>:21114/setup`; configuration remains in root-only
-`/etc/rustdesk-console/backend.env`. Restrict access to port `21114` until setup
-is complete, because anyone who can reach `/setup` first can create the
-administrator account; open access only after setup.
+`/etc/rustdesk-console/backend.env`, and the installer binds the backend to
+`127.0.0.1`.
 
 | Path                                                   | Purpose                                          |
 | ------------------------------------------------------ | ------------------------------------------------ |

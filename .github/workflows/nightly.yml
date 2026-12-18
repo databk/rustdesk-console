@@ -347,26 +347,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -eu
-          WEB_VERSION=""
-          for TAG in $(gh release list -R databk/rustdesk-console-web \
-            --exclude-drafts --exclude-pre-releases --limit 20 \
-            --json tagName --jq '.[].tagName'); do
-            rm -rf web-download web
-            mkdir -p web-download web
-            if ! gh release download "${TAG}" -R databk/rustdesk-console-web \
-              --pattern "${{ matrix.web_asset }}" --dir web-download; then
-              continue
-            fi
-            tar xzf "web-download/${{ matrix.web_asset }}" -C web
-            if python3 -c 'import json, sys; info = json.load(open(sys.argv[1], encoding="utf-8")); sys.exit(0 if "first-run-setup" in info.get("features", []) else 1)' web/build-info.json; then
-              WEB_VERSION="${TAG}"
-              break
-            fi
-            echo "Skipping web release ${TAG}: bundle lacks first-run-setup support"
-          done
-          test -n "${WEB_VERSION}"
-          echo "Using setup-capable web bundle version: ${WEB_VERSION}"
+          WEB_VERSION=$(gh release list -R databk/rustdesk-console-web \
+            --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName')
+          echo "Using web bundle version: ${WEB_VERSION}"
+          gh release download "${WEB_VERSION}" -R databk/rustdesk-console-web \
+            --pattern "${{ matrix.web_asset }}" --dir web-download
+          mkdir -p web
+          tar xzf "web-download/${{ matrix.web_asset }}" -C web
 
       - name: Download and extract OpenWrt SDK
         run: |

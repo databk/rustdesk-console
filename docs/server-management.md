@@ -4,7 +4,7 @@ The Console web application calls `/api/servers`; the NestJS backend authenticat
 
 ## Compose deployment with the server profile
 
-Use the standard `docker-compose.yml` and `.env` from the Docker installation. To run the RustDesk server (hbbs/hbbr) beside the Console, set `COMPOSE_PROFILES=server` in `.env` together with a public `RUSTDESK_RELAY_ADDRESS` and a `SERVER_MANAGEMENT_TOKEN` (at least 32 random characters; it is passed to the hbbs/hbbr containers as `RD_MANAGEMENT_TOKEN`), then start the deployment:
+Before starting the deployment, restrict access to port `21114` (for example to localhost or a trusted LAN) until first-run setup at `/setup` is complete; anyone who can reach `/setup` first can create the administrator account. Open access only after setup is complete. Use the standard `docker-compose.yml` and `.env` from the Docker installation. To run the RustDesk server (hbbs/hbbr) beside the Console, set `COMPOSE_PROFILES=server` in `.env` together with a public `RUSTDESK_RELAY_ADDRESS` and a `SERVER_MANAGEMENT_TOKEN` (at least 32 random characters; it is passed to the hbbs/hbbr containers as `RD_MANAGEMENT_TOKEN`), then start the deployment:
 
 ```sh
 docker compose up -d
@@ -21,7 +21,7 @@ Both native services explicitly use `/data` as their working directory and `HOME
 
 **Console** stores its management connection settings (hbbs URL, token, node id and node name) in its database and exposes them to super administrators under Settings. For the Compose server profile set the Console-side URL to `http://hbbs:21120` and use the same token as `SERVER_MANAGEMENT_TOKEN` in `.env`. Management is disabled while the URL is empty. When the token changes in the settings form, update `SERVER_MANAGEMENT_TOKEN` in `.env` and restart hbbs/hbbr so both sides keep matching credentials.
 
-Before enabling remote access, complete first-run setup at `/setup` to create the administrator account; restrict access to port `21114` first, because anyone who can reach `/setup` before you can create the administrator. Protocol ports are 21115-21119; the management listener 21120 stays inside the Compose network with no host publication. For production, terminate TLS at a host-local reverse proxy in front of the web port and do not publish unencrypted logins. The server containers write `./data/server` and `./data/server-relay` as root, and Console updates leave both directories untouched.
+Protocol ports are 21115-21119; the management listener 21120 stays inside the Compose network with no host publication. For production, terminate TLS at a host-local reverse proxy in front of the web port and do not publish unencrypted logins. The server containers write `./data/server` and `./data/server-relay` as root, and Console updates leave both directories untouched.
 
 Server management is independent of the optional `updater` profile's Docker socket usage in `docker-compose.yml`; neither the backend API nor the server management feature mounts `/var/run/docker.sock`. The managed updater never starts, stops or upgrades the hbbs/hbbr services.
 

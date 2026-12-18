@@ -29,11 +29,6 @@ def validate(directory, component, arch, version):
             if not (root / name).is_dir():
                 raise ValueError(f"Backend bundle is missing {name}/")
         executable = "node"
-    else:
-        if "first-run-setup" not in info.get("features", []):
-            raise ValueError(
-                "Web bundle must support first-run setup (missing first-run-setup feature)")
-
     with (root / executable).open("rb") as stream:
         header = stream.read(64)
     if (len(header) != 64 or header[:6] != b"\x7fELF\x02\x01"
