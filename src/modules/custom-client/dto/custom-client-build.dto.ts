@@ -62,6 +62,10 @@ export class SubmitBuildDto {
   arch?: string;
 
   @IsOptional()
+  @IsString()
+  configName?: string;
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => CustomClientCustomDto)
   custom?: CustomClientCustomDto;

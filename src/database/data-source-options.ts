@@ -11,6 +11,7 @@ import { SupportMariaDbDefaultGroupIndex1794700800000 } from '../migrations/1794
 import { AddConsoleAuditClientOrigin1794787200000 } from '../migrations/1794787200000-AddConsoleAuditClientOrigin';
 import { NormalizeDeviceUuids1794864000000 } from '../migrations/1794864000000-NormalizeDeviceUuids';
 import { AddPeersIdIndex1794950400000 } from '../migrations/1794950400000-AddPeersIdIndex';
+import { AddCustomClientConfigName1795036800000 } from '../migrations/1795036800000-AddCustomClientConfigName';
 
 import {
   resolveDbLogMode,
@@ -32,6 +33,7 @@ export function createDataSourceOptions(): DataSourceOptions {
       AddConsoleAuditClientOrigin1794787200000,
       NormalizeDeviceUuids1794864000000,
       AddPeersIdIndex1794950400000,
+      AddCustomClientConfigName1795036800000,
     ],
     migrationsRun: false,
     synchronize: false,

@@ -94,10 +94,24 @@ export class CustomClientController {
     if (!stat.isFile()) {
       throw new NotFoundException('File not found');
     }
+    const downloadFilename = await this.customClientService.getDownloadFilename(
+      uuid,
+      filename,
+      userGuid,
+    );
     res.setHeader('Content-Type', 'application/octet-stream');
+    const asciiFilename = downloadFilename
+      .replace(/[^\x20-\x7E]/g, '_')
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"');
+    const encodedFilename = encodeURIComponent(downloadFilename)
+      .replace(/'/g, '%27')
+      .replace(/\*/g, '%2A')
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${basename(filePath)}"`,
+      `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodedFilename}`,
     );
     res.setHeader('Content-Length', stat.size);
     const stream = createReadStream(filePath);
