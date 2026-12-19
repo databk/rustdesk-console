@@ -204,7 +204,10 @@ export class AuthTfaService {
     userInfo.other.tfa_pending_secret = secret;
     user.setUserInfo(userInfo);
 
-    await this.userRepository.save(user);
+    await this.userRepository.update(
+      { guid: user.guid },
+      { info: user.info },
+    );
 
     return {
       secret,
