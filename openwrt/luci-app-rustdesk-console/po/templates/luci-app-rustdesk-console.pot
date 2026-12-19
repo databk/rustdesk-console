@@ -1,0 +1,55 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: \n"
+
+msgid "RustDesk Console"
+msgstr ""
+
+msgid "Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. On first start, restrict access to the web port, open the Console to complete setup, and create the administrator account promptly: anyone who can reach the port before setup completes can create it."
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Enable"
+msgstr ""
+
+msgid "Web listen address"
+msgstr ""
+
+msgid "Web port"
+msgstr ""
+
+msgid "Internal API port"
+msgstr ""
+
+msgid "Internal API port must differ from the web port."
+msgstr ""
+
+msgid "Persistent data directory"
+msgstr ""
+
+msgid "Changing this value restarts the service against the new directory without migrating the existing database. Stop the service and copy the data manually before applying."
+msgstr ""
+
+msgid "Use an absolute directory under /srv, /mnt or /opt."
+msgstr ""
+
+msgid "JavaScript heap limit (MiB)"
+msgstr ""
+
+msgid "Console"
+msgstr ""
+
+msgid "Set the router LAN address to open the Console from another computer."
+msgstr ""
+
+msgid "Open Console"
+msgstr ""
