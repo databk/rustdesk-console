@@ -23,6 +23,10 @@ export interface LoginResponse {
    * Returned to browsers only; the native client receives a single method it supports.
    */
   tfa_methods?: TfaMethod[];
+  /** TOTP secret for enforce_tfa_setup flow (QR code setup during login) */
+  tfa_setup_secret?: string;
+  /** OTP auth URL for enforce_tfa_setup flow (QR code setup during login) */
+  tfa_setup_otpauth_url?: string;
   /** User info */
   user?: {
     /** Stable database identifier */

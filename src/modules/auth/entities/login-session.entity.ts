@@ -42,7 +42,7 @@ export class LoginSession {
    * 'passkey_tfa' - Passkey two-factor authentication login (stores the challenge)
    */
   @Column({ default: 'email' })
-  method: 'email' | 'tfa' | 'passkey_reg' | 'passkey' | 'passkey_tfa';
+  method: 'email' | 'tfa' | 'passkey_reg' | 'passkey' | 'passkey_tfa' | 'enforce_tfa_setup';
 
   /**
    * Email address

@@ -319,8 +319,17 @@ export class AuthService {
     }
 
     if (userInfo?.other?.tfa_enforce) {
+      const setupData = await this.tfaService.setupEnforcedTfa(user);
+      const session = await this.loginSessionService.createSession({
+        userGuid: user.guid,
+        method: 'enforce_tfa_setup',
+        deleteExisting: true,
+      });
       return {
-        type: 'enforce_tfa',
+        type: 'enforce_tfa_setup',
+        secret: session.guid,
+        tfa_setup_secret: setupData.secret,
+        tfa_setup_otpauth_url: setupData.otpauth_url,
         user: buildPayload(user),
       };
     }
@@ -385,6 +394,36 @@ export class AuthService {
     }
 
     return this.authResponseHelper.buildCurrentUserPayload(user);
+  }
+
+  /**
+   * Verify the TOTP code during the enforce_tfa_setup login flow.
+   * Delegates to AuthTfaService which handles session validation,
+   * TOTP verification, secret binding, and login completion.
+   */
+  async verifyEnforceTfaSetup(
+    secret: string,
+    code: string,
+    deviceInfo?: DeviceInfoDto,
+  ): Promise<LoginResponse> {
+    const context: LoginContext = {
+      generateToken: (user, deviceId, deviceUuid) =>
+        this.tokenService.generateToken(user, deviceId, deviceUuid),
+      createOrUpdateDevice: (userGuid, deviceId, deviceUuid, devInfo) =>
+        this.deviceService.createOrUpdateDevice(
+          userGuid,
+          deviceId,
+          deviceUuid,
+          devInfo,
+        ),
+      buildUserPayload: (user) => this.authResponseHelper.buildUserPayload(user),
+    };
+    return this.tfaService.handleEnforceTfaSetupVerify(
+      secret,
+      code,
+      context,
+      deviceInfo,
+    );
   }
 
   /**

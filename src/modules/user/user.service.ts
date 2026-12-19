@@ -612,7 +612,9 @@ export class UserService {
       }
       user.setUserInfo(userInfo);
       await users.save(user);
-      await this.revokeActiveTokens([guid], manager);
+      if (dto.new_password !== undefined || guid !== actorGuid) {
+        await this.revokeActiveTokens([guid], manager);
+      }
     });
     this.logger.log(
       `Security settings updated for user ${guid} by user ${actorGuid}${dto.new_password !== undefined ? ' (password reset)' : ''}`,
