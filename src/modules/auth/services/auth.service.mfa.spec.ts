@@ -44,7 +44,7 @@ describe('AuthService second-factor delegation', () => {
   let service: AuthService;
   let authUserHelper: { findByUsernameOrEmail: jest.Mock };
   let mfaService: { getRequirement: jest.Mock; initiate: jest.Mock };
-  let tfaService: { handleTfaLogin: jest.Mock };
+  let tfaService: { handleTfaLogin: jest.Mock; setupEnforcedTfa: jest.Mock };
   let tokenService: { generateToken: jest.Mock };
   let loginSessionService: { findByGuid: jest.Mock };
   let ldapService: { isLinkedLdapUser: jest.Mock; isEnabled: jest.Mock };
@@ -67,11 +67,16 @@ describe('AuthService second-factor delegation', () => {
         type: 'access_token',
         access_token: 'token',
       }),
+      setupEnforcedTfa: jest.fn().mockResolvedValue({
+        secret: 'test-secret',
+        otpauth_url: 'otpauth://totp/test',
+      }),
     };
     tokenService = {
       generateToken: jest.fn().mockResolvedValue('access-token'),
     };
     loginSessionService = {
+      createSession: jest.fn().mockResolvedValue({ guid: 'session-guid' }),
       findByGuid: jest.fn().mockResolvedValue({
         guid: 'session-guid',
         userGuid: 'user-guid',
@@ -149,7 +154,7 @@ describe('AuthService second-factor delegation', () => {
     expect(mfaService.initiate).not.toHaveBeenCalled();
   });
 
-  it('returns enforce_tfa when 2FA is enforced but not configured', async () => {
+  it('returns enforce_tfa_setup when 2FA is enforced but not configured', async () => {
     authUserHelper.findByUsernameOrEmail.mockResolvedValue(
       makeUser({ other: { tfa_enforce: true } }),
     );
@@ -160,7 +165,7 @@ describe('AuthService second-factor delegation', () => {
       deviceInfo: { type: 'browser' },
     });
 
-    expect(response).toMatchObject({ type: 'enforce_tfa' });
+    expect(response).toMatchObject({ type: 'enforce_tfa_setup' });
     expect(mfaService.initiate).not.toHaveBeenCalled();
   });
 
