@@ -118,6 +118,7 @@ export class CustomClientService {
       os: dto.os,
       arch: dto.os === 'all' ? 'all' : (dto.arch ?? ''),
       custom: dto.custom ? JSON.stringify(dto.custom) : undefined,
+      configName: dto.configName ?? null,
       status: 'pending',
       buildToken: buildToken,
     });
@@ -237,6 +238,19 @@ export class CustomClientService {
       throw new BadRequestException('Invalid filename');
     }
     return filePath;
+  }
+
+  async getDownloadFilename(
+    uuid: string,
+    filename: string,
+    userGuid: string,
+  ): Promise<string> {
+    const build = await this.findOwnedBuild(uuid, userGuid);
+    if (build.configName) {
+      const ext = filename.includes('.') ? filename.slice(filename.lastIndexOf('.')) : '';
+      return `${build.configName}${ext}`;
+    }
+    return filename;
   }
 
   async getBuildConfig(

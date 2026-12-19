@@ -94,10 +94,15 @@ export class CustomClientController {
     if (!stat.isFile()) {
       throw new NotFoundException('File not found');
     }
+    const downloadFilename = await this.customClientService.getDownloadFilename(
+      uuid,
+      filename,
+      userGuid,
+    );
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${basename(filePath)}"`,
+      `attachment; filename="${downloadFilename}"`,
     );
     res.setHeader('Content-Length', stat.size);
     const stream = createReadStream(filePath);

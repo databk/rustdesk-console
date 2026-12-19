@@ -50,6 +50,9 @@ export class CustomClientBuild {
   @Column({ type: 'text', nullable: true })
   files: string;
 
+  @Column({ type: 'text', nullable: true })
+  configName: string | null;
+
   @Column()
   buildToken: string;
 
