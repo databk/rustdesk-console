@@ -1,0 +1,55 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: pt_BR\n"
+
+msgid "RustDesk Console"
+msgstr "Console do RustDesk"
+
+msgid "Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. On first start, restrict access to the web port, open the Console to complete setup, and create the administrator account promptly: anyone who can reach the port before setup completes can create it."
+msgstr "Console nativo com armazenamento SQLite persistente. A API escuta em loopback. Configure o endereço web abaixo antes de habilitar o acesso LAN. No primeiro início, restrinja o acesso à porta web, abra o Console para concluir a configuração e crie a conta de administrador prontamente: qualquer pessoa que possa acessar a porta antes da conclusão da configuração pode criá-la."
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Running"
+msgstr "Em execução"
+
+msgid "Stopped"
+msgstr "Parado"
+
+msgid "Enable"
+msgstr "Habilitar"
+
+msgid "Web listen address"
+msgstr "Endereço de escuta web"
+
+msgid "Web port"
+msgstr "Porta web"
+
+msgid "Internal API port"
+msgstr "Porta API interna"
+
+msgid "Internal API port must differ from the web port."
+msgstr "A porta API interna deve ser diferente da porta web."
+
+msgid "Persistent data directory"
+msgstr "Diretório de dados persistente"
+
+msgid "Changing this value restarts the service against the new directory without migrating the existing database. Stop the service and copy the data manually before applying."
+msgstr "Alterar este valor reinicia o serviço com o novo diretório sem migrar o banco de dados existente. Pare o serviço e copie os dados manualmente antes de aplicar."
+
+msgid "Use an absolute directory under /srv, /mnt or /opt."
+msgstr "Use um diretório absoluto sob /srv, /mnt ou /opt."
+
+msgid "JavaScript heap limit (MiB)"
+msgstr "Limite de memória heap do JavaScript (MiB)"
+
+msgid "Console"
+msgstr "Console"
+
+msgid "Set the router LAN address to open the Console from another computer."
+msgstr "Configure o endereço LAN do roteador para abrir o Console de outro computador."
+
+msgid "Open Console"
+msgstr "Abrir Console"
