@@ -14,6 +14,7 @@ import { SupportMariaDbDefaultGroupIndex1794700800000 } from '../migrations/1794
 import { AddConsoleAuditClientOrigin1794787200000 } from '../migrations/1794787200000-AddConsoleAuditClientOrigin';
 import { NormalizeDeviceUuids1794864000000 } from '../migrations/1794864000000-NormalizeDeviceUuids';
 import { AddPeersIdIndex1794950400000 } from '../migrations/1794950400000-AddPeersIdIndex';
+import { AddCustomClientConfigName1795036800000 } from '../migrations/1795036800000-AddCustomClientConfigName';
 import { AddressBookPeer } from '../modules/address-book/entities/address-book-peer.entity';
 import { migrateDatabase } from './migration-manager';
 
@@ -37,6 +38,7 @@ describe('database migrations', () => {
     AddConsoleAuditClientOrigin1794787200000,
     NormalizeDeviceUuids1794864000000,
     AddPeersIdIndex1794950400000,
+    AddCustomClientConfigName1795036800000,
   ];
 
   function source(
@@ -71,7 +73,7 @@ describe('database migrations', () => {
       ).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(10);
+      ).toHaveLength(11);
       await dataSource.query(
         "INSERT INTO address_books (guid, owner) VALUES ('book', 'owner')",
       );
@@ -114,7 +116,7 @@ describe('database migrations', () => {
       ).toEqual([{ name: 'retained' }]);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(10);
+      ).toHaveLength(11);
     } finally {
       await dataSource.destroy();
     }
@@ -187,6 +189,8 @@ describe('database migrations', () => {
       );
 
       // Verify down() cleanly drops IDX_peers_id and re-running migrateDatabase restores it
+      // Undo both the configName migration and the peers_id_index migration
+      await dataSource.undoLastMigration({ transaction: 'all' });
       await dataSource.undoLastMigration({ transaction: 'all' });
       const afterDown = await dataSource.query(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'peers' AND name = 'IDX_peers_id'",
@@ -214,7 +218,7 @@ describe('database migrations', () => {
       ).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(10);
+      ).toHaveLength(11);
     } finally {
       await dataSource.destroy();
     }
@@ -251,7 +255,7 @@ describe('database migrations', () => {
       ).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(10);
+      ).toHaveLength(11);
       const indexes = await dataSource.query(
         "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'strategies' AND sql IS NOT NULL",
       );

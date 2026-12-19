@@ -12,6 +12,7 @@ import { ReplaceNexusWithCustomClientBuilds1791212800000 } from '../migrations/1
 import { SupportMariaDbDefaultGroupIndex1794700800000 } from '../migrations/1794700800000-SupportMariaDbDefaultGroupIndex';
 import { AddConsoleAuditClientOrigin1794787200000 } from '../migrations/1794787200000-AddConsoleAuditClientOrigin';
 import { AddPeersIdIndex1794950400000 } from '../migrations/1794950400000-AddPeersIdIndex';
+import { AddCustomClientConfigName1795036800000 } from '../migrations/1795036800000-AddCustomClientConfigName';
 import { Peer, PeerStatus, Sysinfo } from '../common/entities';
 import { PeerService } from '../modules/device-group/peer.service';
 import { Strategy } from '../modules/strategy/entities/strategy.entity';
@@ -45,6 +46,7 @@ describeMysql('MySQL database migrations', () => {
       SupportMariaDbDefaultGroupIndex1794700800000,
       AddConsoleAuditClientOrigin1794787200000,
       AddPeersIdIndex1794950400000,
+      AddCustomClientConfigName1795036800000,
     ],
   };
   const databases = [
@@ -114,7 +116,7 @@ describeMysql('MySQL database migrations', () => {
       expect(await schemaDrift(dataSource)).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(9);
+      ).toHaveLength(10);
       await dataSource.query(
         "INSERT INTO user_groups (guid, name, normalizedName, isDefault) VALUES ('a', 'A', 'a', 0), ('b', 'B', 'b', 0), ('d', 'D', 'd', 1)",
       );
@@ -151,7 +153,7 @@ describeMysql('MySQL database migrations', () => {
       ).toEqual([{ name: 'retained' }]);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(9);
+      ).toHaveLength(10);
       await dataSource.query(
         "INSERT INTO user_groups (guid, name, normalizedName, isDefault) VALUES ('a', 'A', 'a', 0), ('b', 'B', 'b', 0)",
       );
@@ -205,7 +207,7 @@ describeMysql('MySQL database migrations', () => {
       expect(await schemaDrift(dataSource)).toHaveLength(0);
       expect(
         await dataSource.query('SELECT name FROM migrations'),
-      ).toHaveLength(9);
+      ).toHaveLength(10);
     } finally {
       await dataSource.destroy();
     }
