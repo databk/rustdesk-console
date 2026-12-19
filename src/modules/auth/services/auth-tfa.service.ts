@@ -309,7 +309,9 @@ export class AuthTfaService {
 
     if (
       !session ||
-      (session.method !== 'tfa' && session.method !== 'passkey_tfa')
+      (session.method !== 'tfa' &&
+        session.method !== 'passkey_tfa' &&
+        session.method !== 'enforce_tfa_setup')
     ) {
       throw new UnauthorizedException({
         error: 'Login session expired or invalid, please log in again',
@@ -336,6 +338,55 @@ export class AuthTfaService {
 
     if (username && user.username !== username && user.email !== username) {
       throw new UnauthorizedException({ error: 'User info mismatch' });
+    }
+
+    if (session.method === 'enforce_tfa_setup') {
+      const userInfo = user.getUserInfo();
+      const pendingSecret = userInfo.other?.tfa_pending_secret as
+        | string
+        | undefined;
+
+      if (!pendingSecret) {
+        throw new UnauthorizedException({
+          error: 'No pending 2FA setup found, please log in again',
+        });
+      }
+
+      const isValidTfa = this.verifyTfaCode(pendingSecret, tfaCode);
+      if (!isValidTfa) {
+        this.logger.warn(
+          `Enforce TFA setup rejected: wrong code for ${logSafe(user.username)}`,
+        );
+        throw new UnauthorizedException({
+          error: 'Incorrect two-factor authentication code',
+        });
+      }
+
+      user.tfaSecret = pendingSecret;
+      userInfo.other = userInfo.other || {};
+      delete userInfo.other.tfa_pending_secret;
+      user.setUserInfo(userInfo);
+      await this.userRepository.save(user);
+      this.logger.log(
+        `TFA enabled via enforce setup for user ${logSafe(user.username)}`,
+      );
+
+      if (user.status === UserStatus.DISABLED) {
+        this.logger.warn(
+          `Login refused: account disabled ${logSafe(user.username)}`,
+        );
+        throw new UnauthorizedException({ error: 'Account has been disabled' });
+      }
+
+      return this.authLoginHelper.completeLogin({
+        user,
+        session,
+        context,
+        deviceId: id,
+        deviceUuid: uuid,
+        deviceInfo,
+        successMessage: `User ${logSafe(user.username)} completed enforced TFA setup and logged in`,
+      });
     }
 
     if (!user.tfaSecret) {
