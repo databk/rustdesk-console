@@ -7,7 +7,7 @@ msgid "RustDesk Console"
 msgstr "Consola de RustDesk"
 
 msgid "Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. On first start, restrict access to the web port, open the Console to complete setup, and create the administrator account promptly: anyone who can reach the port before setup completes can create it."
-msgstr "Consola nativa con almacenamiento SQLite persistente. La API escucha en loopback. Configure la dirección web a continuación antes de habilitar el acceso LAN. En el primer inicio, restrinja el acceso al puerto web, abra la Consola para completar la configuración y cree la cuenta de administrador promptly: cualquiera que pueda alcanzar el puerto antes de que se complete la configuración puede crearla."
+msgstr "Consola nativa con almacenamiento SQLite persistente. La API escucha en loopback. Configure la dirección web a continuación antes de habilitar el acceso LAN. En el primer inicio, restrinja el acceso al puerto web, abra la Consola para completar la configuración y cree la cuenta de administrador sin demora: cualquiera que pueda alcanzar el puerto antes de que se complete la configuración puede crearla."
 
 msgid "Status"
 msgstr "Estado"

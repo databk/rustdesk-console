@@ -17,9 +17,9 @@ define Package/luci-app-rustdesk-console
 endef
 
 define Build/Compile
-	for lang in $$(ls ./po 2>/dev/null | grep -v templates); do \
-		mkdir -p $(PKG_BUILD_DIR)/po/$$lang; \
-		$(STAGING_DIR_HOST)/bin/msgfmt -o $(PKG_BUILD_DIR)/po/$$lang/$(PKG_NAME).lmo ./po/$$lang/$(PKG_NAME).po; \
+	for lang in $$$$(ls ./po 2>/dev/null | grep -v templates); do \
+		mkdir -p $(PKG_BUILD_DIR)/po/$$$$lang; \
+		po2lmo ./po/$$$$lang/$(PKG_NAME).po $(PKG_BUILD_DIR)/po/$$$$lang/$(PKG_NAME).lmo; \
 	done
 endef
 
@@ -29,9 +29,14 @@ define Package/luci-app-rustdesk-console/install
 	$(INSTALL_DATA) ./root/usr/share/rpcd/acl.d/luci-app-rustdesk-console.json $(1)/usr/share/rpcd/acl.d/
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/view
 	$(INSTALL_DATA) ./rustdesk-console.js $(1)/www/luci-static/resources/view/
-	for lang in $$(ls ./po 2>/dev/null | grep -v templates); do \
-		$(INSTALL_DIR) $(1)/usr/share/luci/i18n; \
-		$(INSTALL_DATA) $(PKG_BUILD_DIR)/po/$$lang/$(PKG_NAME).lmo $(1)/usr/share/luci/i18n/$(PKG_NAME).$$lang.lmo; \
+	for lang in $$$$(ls ./po 2>/dev/null | grep -v templates); do \
+		suffix=$$$$lang; \
+		case $$$$lang in \
+			zh_Hans) suffix=zh-cn ;; \
+			pt_BR) suffix=pt-br ;; \
+		esac; \
+		$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n; \
+		$(INSTALL_DATA) $(PKG_BUILD_DIR)/po/$$$$lang/$(PKG_NAME).lmo $(1)/usr/lib/lua/luci/i18n/$(PKG_NAME).$$$$suffix.lmo; \
 	done
 endef
 
