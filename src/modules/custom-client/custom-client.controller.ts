@@ -100,9 +100,11 @@ export class CustomClientController {
       userGuid,
     );
     res.setHeader('Content-Type', 'application/octet-stream');
+    const asciiFilename = downloadFilename.replace(/[^\x20-\x7E]/g, '_');
+    const encodedFilename = encodeURIComponent(downloadFilename);
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${downloadFilename}"`,
+      `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodedFilename}`,
     );
     res.setHeader('Content-Length', stat.size);
     const stream = createReadStream(filePath);
