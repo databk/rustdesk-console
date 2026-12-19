@@ -19,8 +19,8 @@ endef
 
 define Build/Compile
 	for lang in $$$$(ls ./po 2>/dev/null | grep -v templates); do \
-		mkdir -p $(PKG_BUILD_DIR)/po/$$$$lang; \
-		po2lmo ./po/$$$$lang/$(PKG_NAME).po $(PKG_BUILD_DIR)/po/$$$$lang/$(PKG_NAME).lmo; \
+		mkdir -p $(PKG_BUILD_DIR)/po/$$$$lang || exit 1; \
+		po2lmo ./po/$$$$lang/$(PKG_NAME).po $(PKG_BUILD_DIR)/po/$$$$lang/$(PKG_NAME).lmo || exit 1; \
 	done
 endef
 
@@ -36,8 +36,8 @@ define Package/luci-app-rustdesk-console/install
 			zh_Hans) suffix=zh-cn ;; \
 			pt_BR) suffix=pt-br ;; \
 		esac; \
-		$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n; \
-		$(INSTALL_DATA) $(PKG_BUILD_DIR)/po/$$$$lang/$(PKG_NAME).lmo $(1)/usr/lib/lua/luci/i18n/$(PKG_NAME).$$$$suffix.lmo; \
+		$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n || exit 1; \
+		$(INSTALL_DATA) $(PKG_BUILD_DIR)/po/$$$$lang/$(PKG_NAME).lmo $(1)/usr/lib/lua/luci/i18n/$(PKG_NAME).$$$$suffix.lmo || exit 1; \
 	done
 endef
 
