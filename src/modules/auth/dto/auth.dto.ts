@@ -143,6 +143,19 @@ export class DisableTfaDto {
   code: string;
 }
 
+export class VerifyEnforceTfaSetupDto {
+  @IsString()
+  secret: string;
+
+  @IsString()
+  code: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DeviceInfoDto)
+  deviceInfo?: DeviceInfoDto;
+}
+
 /**
  * Switch the pending login to another available two-factor method
  */

@@ -25,6 +25,7 @@ import {
   DisableTfaDto,
   SelectTfaMethodDto,
   UpdateTfaPreferenceDto,
+  VerifyEnforceTfaSetupDto,
 } from './dto/auth.dto';
 import {
   VerifyPasskeyRegistrationDto,
@@ -136,6 +137,14 @@ export class AuthController {
     @Body() dto: DisableTfaDto,
   ) {
     return this.tfaService.disableTfa(userId, dto.code);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @Post('2fa/enforce-setup/verify')
+  @HttpCode(HttpStatus.OK)
+  async verifyEnforceTfaSetup(@Body() dto: VerifyEnforceTfaSetupDto) {
+    return this.authService.verifyEnforceTfaSetup(dto.secret, dto.code, dto.deviceInfo);
   }
 
   // ==================== Unified 2FA methods ====================
