@@ -4,6 +4,7 @@ PKG_NAME:=luci-app-rustdesk-console
 PKG_VERSION:=1.0.0
 PKG_RELEASE:=1
 PKG_LICENSE:=AGPL-3.0-only
+PKG_BUILD_DEPENDS:=luci-base/host
 
 include $(INCLUDE_DIR)/package.mk
 
