@@ -104,7 +104,11 @@ export class CustomClientController {
       .replace(/[^\x20-\x7E]/g, '_')
       .replace(/\\/g, '\\\\')
       .replace(/"/g, '\\"');
-    const encodedFilename = encodeURIComponent(downloadFilename).replace(/'/g, '%27');
+    const encodedFilename = encodeURIComponent(downloadFilename)
+      .replace(/'/g, '%27')
+      .replace(/\*/g, '%2A')
+      .replace(/\(/g, '%28')
+      .replace(/\)/g, '%29');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodedFilename}`,
