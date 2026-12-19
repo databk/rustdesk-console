@@ -4,7 +4,7 @@ The Console web application calls `/api/servers`; the NestJS backend authenticat
 
 ## Compose deployment with the server profile
 
-Before starting the deployment, restrict access to port `21114` (for example to localhost or a trusted LAN) until first-run setup at `/setup` is complete; anyone who can reach `/setup` first can create the administrator account. Open access only after setup is complete. Use the standard `docker-compose.yml` and `.env` from the Docker installation. To run the RustDesk server (hbbs/hbbr) beside the Console, set `COMPOSE_PROFILES=server` in `.env` together with a public `RUSTDESK_RELAY_ADDRESS` and a `SERVER_MANAGEMENT_TOKEN` (at least 32 random characters; it is passed to the hbbs/hbbr containers as `RD_MANAGEMENT_TOKEN`), then start the deployment:
+Before starting the deployment, restrict access to port `21114` (for example to localhost or a trusted LAN) until first-run setup at `/setup` is complete. Use the standard `docker-compose.yml` and `.env` from the Docker installation. To run the RustDesk server (hbbs/hbbr) beside the Console, set `COMPOSE_PROFILES=server` in `.env` together with a public `RUSTDESK_RELAY_ADDRESS` and a `SERVER_MANAGEMENT_TOKEN` (at least 32 random characters; it is passed to the hbbs/hbbr containers as `RD_MANAGEMENT_TOKEN`), then start the deployment:
 
 ```sh
 docker compose up -d

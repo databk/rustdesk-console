@@ -79,10 +79,8 @@ service, restrict access to the web port to trusted clients (for example via a
 firewall rule): anyone who can reach the router's web address before setup
 completes can create the administrator account. Open the Console promptly,
 complete the setup form, and use the account you choose before allowing the
-intended LAN clients. First start generates only the JWT secret in
+intended LAN clients. First start generates the JWT secret in
 `/etc/rustdesk-console/credentials` (root-only, mode 0600).
-Changing this file later does not reset an existing user's password; use the
-Console account settings or complete setup again only on a fresh database.
 
 To enable on a LAN address (replace the example address with the router's LAN IP):
 
