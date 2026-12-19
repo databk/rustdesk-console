@@ -46,7 +46,7 @@ describe('AuthService second-factor delegation', () => {
   let mfaService: { getRequirement: jest.Mock; initiate: jest.Mock };
   let tfaService: { handleTfaLogin: jest.Mock; setupEnforcedTfa: jest.Mock };
   let tokenService: { generateToken: jest.Mock };
-  let loginSessionService: { findByGuid: jest.Mock };
+  let loginSessionService: { findByGuid: jest.Mock; createSession: jest.Mock };
   let ldapService: { isLinkedLdapUser: jest.Mock; isEnabled: jest.Mock };
 
   beforeEach(() => {
