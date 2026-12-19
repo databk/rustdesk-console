@@ -1,0 +1,55 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+
+msgid "RustDesk Console"
+msgstr "RustDesk 控制台"
+
+msgid "Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. On first start, restrict access to the web port, open the Console to complete setup, and create the administrator account promptly: anyone who can reach the port before setup completes can create it."
+msgstr "原生控制台，使用 SQLite 持久化存储。API 监听回环地址。在启用局域网访问之前，请先配置下方 Web 地址。首次启动时，请限制 Web 端口的访问，打开控制台完成初始设置并及时创建管理员账户：在设置完成之前，任何能访问该端口的人都可以创建管理员账户。"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Web listen address"
+msgstr "Web 监听地址"
+
+msgid "Web port"
+msgstr "Web 端口"
+
+msgid "Internal API port"
+msgstr "内部 API 端口"
+
+msgid "Internal API port must differ from the web port."
+msgstr "内部 API 端口必须与 Web 端口不同。"
+
+msgid "Persistent data directory"
+msgstr "持久化数据目录"
+
+msgid "Changing this value restarts the service against the new directory without migrating the existing database. Stop the service and copy the data manually before applying."
+msgstr "更改此值将使用新目录重启服务，不会迁移现有数据库。请在应用前手动停止服务并复制数据。"
+
+msgid "Use an absolute directory under /srv, /mnt or /opt."
+msgstr "请使用 /srv、/mnt 或 /opt 下的绝对目录。"
+
+msgid "JavaScript heap limit (MiB)"
+msgstr "JavaScript 堆内存限制（MiB）"
+
+msgid "Console"
+msgstr "控制台"
+
+msgid "Set the router LAN address to open the Console from another computer."
+msgstr "请设置路由器局域网地址，以便从其他计算机打开控制台。"
+
+msgid "Open Console"
+msgstr "打开控制台"

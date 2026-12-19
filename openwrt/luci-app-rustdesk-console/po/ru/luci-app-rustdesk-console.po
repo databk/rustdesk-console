@@ -1,0 +1,55 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru\n"
+
+msgid "RustDesk Console"
+msgstr "Консоль RustDesk"
+
+msgid "Native Console with persistent SQLite storage. The API listens on loopback. Configure the web address below before enabling LAN access. On first start, restrict access to the web port, open the Console to complete setup, and create the administrator account promptly: anyone who can reach the port before setup completes can create it."
+msgstr "Нативная консоль с постоянным хранилищем SQLite. API слушает на loopback. Настройте веб-адрес ниже перед включением доступа по локальной сети. При первом запуске ограничьте доступ к веб-порту, откройте Консоль для завершения настройки и оперативно создайте учётную запись администратора: любой, кто сможет получить доступ к порту до завершения настройки, может создать её."
+
+msgid "Status"
+msgstr "Статус"
+
+msgid "Running"
+msgstr "Выполняется"
+
+msgid "Stopped"
+msgstr "Остановлен"
+
+msgid "Enable"
+msgstr "Включить"
+
+msgid "Web listen address"
+msgstr "Веб-адрес прослушивания"
+
+msgid "Web port"
+msgstr "Веб-порт"
+
+msgid "Internal API port"
+msgstr "Внутренний порт API"
+
+msgid "Internal API port must differ from the web port."
+msgstr "Внутренний порт API должен отличаться от веб-порта."
+
+msgid "Persistent data directory"
+msgstr "Постоянный каталог данных"
+
+msgid "Changing this value restarts the service against the new directory without migrating the existing database. Stop the service and copy the data manually before applying."
+msgstr "Изменение этого значения перезапускает службу с новым каталогом без миграции существующей базы данных. Остановите службу и скопируйте данные вручную перед применением."
+
+msgid "Use an absolute directory under /srv, /mnt or /opt."
+msgstr "Используйте абсолютный каталог в /srv, /mnt или /opt."
+
+msgid "JavaScript heap limit (MiB)"
+msgstr "Лимит памяти heap JavaScript (MiB)"
+
+msgid "Console"
+msgstr "Консоль"
+
+msgid "Set the router LAN address to open the Console from another computer."
+msgstr "Установите LAN-адрес маршрутизатора, чтобы открыть Консоль с другого компьютера."
+
+msgid "Open Console"
+msgstr "Открыть Консоль"
