@@ -206,7 +206,6 @@ jobs:
           docker run -d --name console-api \
             --network console-ci-net \
             -e JWT_SECRET=ci-test-secret \
-            -e ADMIN_PASSWORD=ci-test-password \
             -e SYSTEM_UPDATE_SOCKET=/run/rustdesk-console-updater/control.sock \
             -e SYSTEM_UPDATE_MAINTENANCE_FILE=/var/lib/rustdesk-console-maintenance/maintenance.json \
             -p 127.0.0.1:23001:3000 \
@@ -228,6 +227,17 @@ jobs:
             exit 1
           fi
           docker exec console-api sh -c 'test ! -e /run/rustdesk-console-updater/control.sock'
+
+          # Fresh installs have no administrator; the first visitor initializes
+          # the console through the public setup API.
+          curl -fsS "http://127.0.0.1:23001/api/settings/frontend" | grep -q '"setupRequired":true'
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d '{"username":"ci-admin","password":"ci-test-password"}' \
+            "http://127.0.0.1:23001/api/setup" >/dev/null
+          curl -fsS "http://127.0.0.1:23001/api/settings/frontend" | grep -q '"setupRequired":false'
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            -d '{"username":"ci-admin","password":"ci-test-password"}' \
+            "http://127.0.0.1:23001/api/login" | grep -q 'access_token'
 
           # Start the optional dedicated updater container and verify IPC over the read-only API mount.
           docker run -d --name console-updater \

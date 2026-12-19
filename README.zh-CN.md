@@ -107,14 +107,14 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-编辑 `.env`，取消注释并填写两项必填配置：
+编辑 `.env`，取消注释并填写必需的密钥：
 
 ```dotenv
 # 随机生成，例如：openssl rand -hex 32
 JWT_SECRET=请替换为足够长的随机字符串
-# 初始超级管理员密码（用户名固定为 databk），仅首次初始化生效
-ADMIN_PASSWORD=请替换为强密码
 ```
+
+> **首次启动前**：请限制对 `21114` 端口的访问（例如仅允许本机或可信局域网），直到完成 `/setup` 初始化，避免他人抢先创建超级管理员。
 
 ### 3. 启动
 
@@ -127,6 +127,8 @@ docker compose up -d
 ```text
 http://服务器IP:21114
 ```
+
+首次访问会进入初始化页面，填写用户名、密码等信息即可创建超级管理员。
 
 默认模式下通过 `docker compose pull && docker compose up -d` 手动更新（控制台右上角仍会提示新版本，但不会自动升级）。如需开启界面一键更新、配套部署服务端或切换镜像源，请按需展开下方说明；修改 `.env` 后重新执行 `docker compose up -d` 即可生效。
 
@@ -213,7 +215,6 @@ NO_PROXY=localhost,127.0.0.1
 ### 4. 生产环境注意事项
 
 - 不要直接把未加密的 `21114` 暴露到公网，请在前面放置 HTTPS 反向代理。
-- 首次登录后立即修改默认管理员密码。
 - 保护好 `.env`、`data/` 和恢复快照。
 - 后端业务进程以 UID/GID `1000` 运行，`data/` 需要对该账号可写。
 
@@ -257,7 +258,7 @@ docker run -d \
 sudo ./deployment/install-linux.sh
 ```
 
-安装器会一并安装后端、前端、依赖工具和更新服务。初始凭据保存在仅 root 可读的 `/etc/rustdesk-console/backend.env` 中。
+安装器会一并安装后端、前端、依赖工具和更新服务。安装完成后，打开 `http://<主机>:21114/setup` 创建超级管理员。
 
 可选参数：
 
@@ -317,7 +318,6 @@ npm run start:prod
 | --- | --- | --- |
 | `PORT` | `3000` | 后端监听端口 |
 | `JWT_SECRET` | 无（生产必须设置） | JWT 签名密钥，泄漏后需立即更换并使所有会话失效 |
-| `ADMIN_PASSWORD` | 无 | 首次初始化时创建的 `databk` 管理员密码 |
 | `LOG_LEVEL` | `log` | 最低输出日志级别：`verbose`、`debug`、`log`（别名 `info`）、`warn`（别名 `warning`）、`error`、`fatal`；排查问题时可设为 `debug`。详见 [日志文档](docs/logging.md) |
 | `DB_LOG` | `errors` | 数据库日志模式：`off`（关闭）、`errors`（记录失败和慢查询）、`queries`（额外记录所有 SQL 语句，需同时设 `LOG_LEVEL=debug`） |
 | `DB_SLOW_QUERY_MS` | `1000` | 慢查询阈值（毫秒），超过此值的查询记录为警告；设为 `0` 可禁用 |
@@ -325,7 +325,7 @@ npm run start:prod
 | `DATA_DIR` | `./data` | 数据目录，存放 SQLite 数据库、头像、Nexus 构建产物等 |
 | `DEVICE_CLONE_ISOLATION` | `false` | 是否按 `(UUID, RustDesk ID)` 区分克隆客户端，见 [clone-isolation.md](docs/clone-isolation.md) |
 
-> 未设置 `ADMIN_PASSWORD` 时，首次初始化创建管理员账号会使用默认密码 `databk`；该兜底不会修改已存在的账号。部署前必须显式设置 `ADMIN_PASSWORD`，并在首次登录后修改。
+> 首次访问 Web 界面会跳转到 `/setup`，由访问者创建超级管理员。
 
 ### 数据库
 
@@ -366,14 +366,16 @@ npm run start:prod
 
 ## 首次登录与初始化
 
-1. 浏览器打开 `http://服务器IP:21114`。
-2. 用户名固定为 `databk`，密码为 `.env` 中的 `ADMIN_PASSWORD`。
-3. 如果数据库已经初始化过，修改 `.env` 中的 `ADMIN_PASSWORD` 不会重置现有账号密码。
-4. 登录后立即：
-   - 修改超级管理员密码；
+1. 浏览器打开 `http://服务器IP:21114`；如果数据库尚未初始化，会自动跳转到 `/setup`。
+2. 在初始化页面填写用户名、显示名称（可选）、邮箱（可选）和密码，创建首个超级管理员。
+3. 创建成功后会自动登录。
+4. 如果数据库已经初始化过，`/api/setup` 会返回冲突，已有账号密码保持不变。
+5. 登录后建议：
    - 按需配置 SMTP（用于邮箱验证和找回密码）；
    - 按需配置 OIDC / LDAP；
-   - 创建角色和用户组，不要长期共用 `databk` 账号。
+   - 创建角色和用户组，不要长期共用超级管理员账号。
+
+> 如果 `/setup` 提示控制台已完成初始化，但没有任何管理员可以登录（例如手工删除了管理员记录），请先备份数据库，并重新限制对 `21114` 端口的访问直到初始化完成，再删除 `system_settings` 表中 `key = 'setup.completedAt'` 的记录，然后重新打开 `/setup` 创建管理员。不要仅删除该记录来重置已有管理员密码。
 
 > 如果忘记了超级管理员密码：控制台中保存的是 bcrypt 哈希，无法"查看"原密码。请优先通过已配置的 SMTP 使用"忘记密码"流程；没有邮件服务时，需要由部署管理员恢复数据库备份或按运维流程处理。
 
@@ -671,10 +673,8 @@ map $http_upgrade $connection_upgrade {
 
 ### 2. 登录提示用户名或密码错误
 
-- 用户名是 `databk`；
-- 初始密码来自首次初始化时的 `ADMIN_PASSWORD`；
-- 数据库已经存在时，修改 `.env` 不会重置已有账号密码；
-- 未设置 `ADMIN_PASSWORD` 时，首次初始化可能使用默认密码 `databk`，登录后立即修改。
+- 如果尚未初始化，请先访问 `http://服务器IP:21114/setup` 创建超级管理员；
+- 数据库已经存在时，修改 `.env` 不会重置已有账号密码。
 
 ### 3. 设备列表为空或设备离线
 

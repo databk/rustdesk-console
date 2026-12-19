@@ -1,9 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Like, QueryFailedError, Repository } from 'typeorm';
-import * as bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
-import { User, UserStatus } from '../modules/user/entities/user.entity';
+import { User } from '../modules/user/entities/user.entity';
 import { OidcProvider } from '../modules/oidc/entities/oidc-provider.entity';
 import { OidcAuthState } from '../modules/oidc/entities/oidc-auth-state.entity';
 import { UserGroupService } from '../modules/user-group/user-group.service';
@@ -31,7 +29,7 @@ export class DatabaseInitService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    const defaultGroup = await this.userGroupService.initializeStorage();
+    await this.userGroupService.initializeStorage();
     const owners = await this.userRepository.count({
       where: { isAdmin: true },
     });
@@ -64,64 +62,13 @@ export class DatabaseInitService implements OnModuleInit {
         throw error;
       }
     }
-    await this.createDefaultAdmin(defaultGroup.guid);
-    await this.cleanupUnusedDefaultOidcProviders();
-    await this.cleanupExpiredAuthStates();
-  }
-
-  /**
-   * Create the default administrator account
-   */
-  private async createDefaultAdmin(defaultGroupGuid: string) {
-    // Check whether an administrator user already exists in the database
-    const existingAdmin = await this.userRepository.findOne({
-      where: { isAdmin: true },
-    });
-
-    if (existingAdmin) {
-      this.logger.log('Admin user already exists, skipping creation');
-      return;
-    }
-
-    const adminUsername = 'databk';
-    const adminEmail = 'databk@github.com';
-    const configuredPassword = process.env.ADMIN_PASSWORD;
-    const adminPassword = configuredPassword ?? 'databk';
-    if (adminPassword.length === 0) {
-      throw new Error('ADMIN_PASSWORD must not be empty');
-    }
-
-    if (configuredPassword === undefined) {
+    if (owners === 0) {
       this.logger.warn(
-        'ADMIN_PASSWORD is not set; using the legacy default. Please change it immediately after first login!',
+        'No administrator account exists. Complete first-run setup at /setup in the web UI.',
       );
     }
-
-    const admin = this.userRepository.create({
-      guid: uuidv4(),
-      username: adminUsername,
-      email: adminEmail,
-      password: await bcrypt.hash(adminPassword, 10),
-      status: UserStatus.ACTIVE,
-      isAdmin: true,
-      note: 'Default administrator account',
-      userGroupGuid: defaultGroupGuid,
-    });
-
-    try {
-      await this.userRepository.save(admin);
-    } catch (error: unknown) {
-      // Another process may have won the empty-database race after the
-      // unique index was installed. Treat that loser as an idempotent start.
-      if (error instanceof QueryFailedError) {
-        const owner = await this.userRepository.findOne({
-          where: { isAdmin: true },
-        });
-        if (owner) return;
-      }
-      throw error;
-    }
-    this.logger.log(`Default admin user created: ${adminUsername}`);
+    await this.cleanupUnusedDefaultOidcProviders();
+    await this.cleanupExpiredAuthStates();
   }
 
   /**

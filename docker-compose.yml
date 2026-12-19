@@ -4,7 +4,6 @@ services:
     restart: unless-stopped
     environment:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
       DB_TYPE: ${DB_TYPE:-sqlite}
       DB_MIGRATE_ON_START: ${DB_MIGRATE_ON_START:-1}
       LOG_LEVEL: ${LOG_LEVEL:-log}

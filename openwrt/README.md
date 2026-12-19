@@ -73,6 +73,15 @@ apk --allow-untrusted add ./rustdesk-console-*.apk ./luci-app-rustdesk-console-*
 
 Installation creates a dedicated `rustdesk-console` account. The UCI default
 `enabled=0` prevents the standard OpenWrt post-install hook from starting it.
+
+The initial administrator is created from the web UI. Before starting the
+service, restrict access to the web port to trusted clients (for example via a
+firewall rule): anyone who can reach the router's web address before setup
+completes can create the administrator account. Open the Console promptly,
+complete the setup form, and use the account you choose before allowing the
+intended LAN clients. First start generates the JWT secret in
+`/etc/rustdesk-console/credentials` (root-only, mode 0600).
+
 To enable on a LAN address (replace the example address with the router's LAN IP):
 
 ```sh
@@ -85,11 +94,6 @@ uci commit rustdesk-console
 The web frontend uses port **21114**. The API uses **127.0.0.1:21120**. Both are
 configurable; neither should overlap another service. The backend supports `HOST`
 explicitly. The default web bind is loopback until configured.
-
-The initial username is `databk`. First start creates a random initial password
-and JWT secret in `/etc/rustdesk-console/credentials` (root-only, mode 0600).
-Changing this file later does not reset an existing user's password. Use the
-Console account settings to change it after login.
 
 Data defaults to `/srv/rustdesk-console`, owned by the dedicated service account.
 Unlike OpenWrt's usual `/var -> /tmp`, this is persistent on the root filesystem.

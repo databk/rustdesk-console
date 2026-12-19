@@ -10,12 +10,7 @@ const phase = process.argv[2];
 assert.ok(['initial', 'restart', 'reboot'].includes(phase));
 const credentialFile = '/etc/rustdesk-console/credentials';
 const rawCredentials = readFileSync(credentialFile, 'utf8');
-const credentials = Object.fromEntries(
-  rawCredentials
-    .trim()
-    .split('\n')
-    .map((line) => line.split('=')),
-);
+assert.match(rawCredentials, /^JWT_SECRET=[a-f0-9]{64}\n?$/);
 assert.equal(statSync(credentialFile).mode & 0o777, 0o600);
 execFileSync(
   '/usr/lib/rustdesk-console/backend/rustdesk-console',
@@ -52,14 +47,24 @@ assert.match(
   ).text(),
   /<html/i,
 );
+const admin = {
+  username: 'setup-admin',
+  password: 'openwrt-vm-password',
+};
+if (phase === 'initial') {
+  const setupResponse = await fetch('http://127.0.0.1:21114/api/setup', {
+    signal: AbortSignal.timeout(15000),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(admin),
+  });
+  assert.equal(setupResponse.status, 200);
+}
 const response = await fetch('http://127.0.0.1:21114/api/login', {
   signal: AbortSignal.timeout(15000),
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    username: 'databk',
-    password: credentials.ADMIN_PASSWORD,
-  }),
+  body: JSON.stringify(admin),
 });
 assert.equal(response.status, 200);
 const session = await response.json();

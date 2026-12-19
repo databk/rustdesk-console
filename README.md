@@ -84,7 +84,7 @@ Connection · File transfer · Security alarm · Console operation logging
 
 ## 🚀 Quick Start
 
-> **Administrator account**: username `databk`. Standard installations use the configured or generated `ADMIN_PASSWORD`. Existing accounts retain their credentials. Manual installations without `ADMIN_PASSWORD` use the default `databk`; change it before production.
+> **Administrator account**: on first start, open the web UI and complete the setup form at `/setup` to create the administrator.
 
 ### Docker (Recommended)
 
@@ -95,14 +95,14 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Uncomment and set the two required values in `.env`:
+Uncomment and set the required secret in `.env`:
 
 ```dotenv
 # Generate a random secret, e.g. `openssl rand -hex 32`
 JWT_SECRET=replace-with-a-long-random-secret
-# Initial administrator password (username: databk, used on first init only)
-ADMIN_PASSWORD=replace-with-a-strong-password
 ```
+
+> **Before first start**: restrict access to port `21114` (for example to localhost or a trusted LAN) until first-run setup at `/setup` is complete, so that only you can create the administrator account.
 
 Start the deployment:
 
@@ -110,7 +110,9 @@ Start the deployment:
 docker compose up -d
 ```
 
-By default this starts two containers (`rustdesk-console` backend and `rustdesk-console-web` web UI). Open `http://localhost:21114` to sign in. Update manually with `docker compose pull && docker compose up -d` (version checks and release notes stay active in the UI, and startup never auto-upgrades). Expand the sections below for optional services or custom registries; run `docker compose up -d` again after editing `.env`.
+By default this starts two containers (`rustdesk-console` backend and `rustdesk-console-web` web UI). Open `http://localhost:21114` and complete the first-run setup to create the administrator account. Update manually with `docker compose pull && docker compose up -d` (version checks and release notes stay active in the UI, and startup never auto-upgrades). Expand the sections below for optional services or custom registries; run `docker compose up -d` again after editing `.env`.
+
+> If setup reports that the console is already initialized but no administrator can sign in (for example after the owner row was deleted manually), back up the database, restrict access to port `21114` again until setup finishes, remove the `setup.completedAt` row from `system_settings`, and reload `/setup`. Do not delete this marker to reset an existing administrator password.
 
 <details>
 <summary>Optional: WebUI one-click updates (<code>updater</code> profile)</summary>
@@ -218,7 +220,7 @@ docker run -d \
 
 Each release ships complete Single Executable Application (SEA) archives for Linux (x64/arm64), Windows (x64), and macOS (x64/arm64). Download the archive matching your CPU and, on Linux, libc from the [Releases page](https://github.com/databk/rustdesk-console/releases), and verify its published SHA-256. Preserve the full extracted directory, including native modules and templates; no separate Node.js runtime is required.
 
-For a fresh standard Linux installation booted with systemd, run `sudo ./deployment/install-linux.sh` from the extracted backend bundle. It installs the backend, frontend, required tools and updater service together. Initial credentials are kept in the protected `/etc/rustdesk-console/backend.env` file. See [the installation and recovery guide](docs/system-update.md#standard-linux-installation) for configuration.
+For a fresh standard Linux installation booted with systemd, run `sudo ./deployment/install-linux.sh` from the extracted backend bundle. It installs the backend, frontend, required tools and updater service together. After installation, open `http://<host>:21114/setup` to create the administrator account. See [the installation and recovery guide](docs/system-update.md#standard-linux-installation) for configuration.
 
 Direct executable launches, source deployments and Windows/macOS installations retain manual updates.
 For a manual launch, run `./rustdesk-console migrate` before starting the executable. Back up an existing database before upgrading; see [database migrations](docs/database-migrations.md).

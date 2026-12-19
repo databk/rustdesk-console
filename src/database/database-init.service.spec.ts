@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
-import * as bcrypt from 'bcryptjs';
+import { QueryFailedError } from 'typeorm';
 import { User } from '../modules/user/entities/user.entity';
 import { DatabaseInitService } from './database-init.service';
 
@@ -10,7 +10,7 @@ jest.mock('uuid', () => {
   return { v4: cryptoModule.randomUUID };
 });
 
-describe('DatabaseInitService initial owner password', () => {
+describe('DatabaseInitService first-run setup', () => {
   const originalPassword = process.env.ADMIN_PASSWORD;
   let log: jest.SpyInstance;
   let warn: jest.SpyInstance;
@@ -27,10 +27,10 @@ describe('DatabaseInitService initial owner password', () => {
     jest.restoreAllMocks();
   });
 
-  function createService(existingOwner?: Partial<User>) {
+  function createService(owners: number) {
     const userRepository = {
-      count: jest.fn().mockResolvedValue(existingOwner ? 1 : 0),
-      findOne: jest.fn().mockResolvedValue(existingOwner ?? null),
+      count: jest.fn().mockResolvedValue(owners),
+      findOne: jest.fn(),
       create: jest.fn((user: Partial<User>) => user),
       save: jest.fn().mockResolvedValue(undefined),
     };
@@ -39,6 +39,10 @@ describe('DatabaseInitService initial owner password', () => {
       where: jest.fn().mockReturnThis(),
       execute: jest.fn().mockResolvedValue({ affected: 0 }),
     };
+    const dataSource = {
+      options: { type: 'sqlite' },
+      query: jest.fn().mockResolvedValue(undefined),
+    };
     const service = new DatabaseInitService(
       userRepository as never,
       { findOne: jest.fn().mockResolvedValue(null) } as never,
@@ -46,84 +50,66 @@ describe('DatabaseInitService initial owner password', () => {
       {
         initializeStorage: jest.fn().mockResolvedValue({ guid: 'default' }),
       } as never,
-      {
-        options: { type: 'sqlite' },
-        query: jest.fn().mockResolvedValue(undefined),
-      } as never,
+      dataSource as never,
     );
-    return { service, userRepository };
+    const internals = service as unknown as {
+      cleanupUnusedDefaultOidcProviders: jest.Mock;
+      cleanupExpiredAuthStates: jest.Mock;
+    };
+    const cleanupUnusedDefaultOidcProviders =
+      (internals.cleanupUnusedDefaultOidcProviders = jest.fn());
+    const cleanupExpiredAuthStates = (internals.cleanupExpiredAuthStates =
+      jest.fn());
+    return {
+      service,
+      userRepository,
+      dataSource,
+      cleanupUnusedDefaultOidcProviders,
+      cleanupExpiredAuthStates,
+    };
   }
 
-  it('hashes the configured password only when creating the first owner', async () => {
-    const password = ' initial-owner-secret-sentinel ';
+  it('never creates an owner implicitly, even when ADMIN_PASSWORD is set', async () => {
+    const password = ' legacy-bootstrap-secret-sentinel ';
     process.env.ADMIN_PASSWORD = password;
-    const { service, userRepository } = createService();
+    const { service, userRepository } = createService(0);
 
     await service.onModuleInit();
 
-    const owner = userRepository.create.mock.calls[0][0];
-    expect(owner).toMatchObject({
-      username: 'databk',
-      email: 'databk@github.com',
-      isAdmin: true,
-      userGroupGuid: 'default',
-    });
-    expect(await bcrypt.compare(password, owner.password!)).toBe(true);
-    expect(bcrypt.getRounds(owner.password!)).toBe(10);
-    expect(userRepository.save).toHaveBeenCalledTimes(1);
-    expect(userRepository.save).toHaveBeenCalledWith(owner);
-    expect(warn).not.toHaveBeenCalled();
+    expect(userRepository.create).not.toHaveBeenCalled();
+    expect(userRepository.save).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      'No administrator account exists. Complete first-run setup at /setup in the web UI.',
+    );
     const logs = JSON.stringify([log.mock.calls, warn.mock.calls]);
     expect(logs).not.toContain(password.trim());
-    expect(logs).not.toContain(owner.password);
   });
 
-  it('retains the legacy fallback only when ADMIN_PASSWORD is absent', async () => {
-    const { service, userRepository } = createService();
+  it('treats an empty ADMIN_PASSWORD as unset without crashing startup', async () => {
+    process.env.ADMIN_PASSWORD = '';
+    const { service, userRepository } = createService(0);
 
     await service.onModuleInit();
 
-    const owner = userRepository.create.mock.calls[0][0];
-    expect(await bcrypt.compare('databk', owner.password!)).toBe(true);
-    expect(bcrypt.getRounds(owner.password!)).toBe(10);
-    expect(userRepository.save).toHaveBeenCalledWith(owner);
+    expect(userRepository.create).not.toHaveBeenCalled();
+    expect(userRepository.save).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
-      'ADMIN_PASSWORD is not set; using the legacy default. Please change it immediately after first login!',
+      'No administrator account exists. Complete first-run setup at /setup in the web UI.',
     );
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('databk');
   });
 
-  it('rejects an explicitly empty password before creating an owner', async () => {
-    process.env.ADMIN_PASSWORD = '';
-    const { service, userRepository } = createService();
+  it('leaves an existing owner untouched and does not warn', async () => {
+    process.env.ADMIN_PASSWORD = 'replacement-secret-sentinel';
+    const { service, userRepository } = createService(1);
 
-    await expect(service.onModuleInit()).rejects.toThrow(
-      'ADMIN_PASSWORD must not be empty',
-    );
+    await service.onModuleInit();
 
     expect(userRepository.create).not.toHaveBeenCalled();
     expect(userRepository.save).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
+    const logs = JSON.stringify([log.mock.calls, warn.mock.calls]);
+    expect(logs).not.toContain('replacement-secret-sentinel');
   });
-
-  it.each([undefined, '', 'replacement-secret-sentinel'])(
-    'leaves an existing owner unchanged when ADMIN_PASSWORD is %p',
-    async (password) => {
-      if (password !== undefined) process.env.ADMIN_PASSWORD = password;
-      const existingOwner = { guid: 'owner', password: 'existing-hash' };
-      const { service, userRepository } = createService(existingOwner);
-
-      await service.onModuleInit();
-
-      expect(existingOwner.password).toBe('existing-hash');
-      expect(userRepository.create).not.toHaveBeenCalled();
-      expect(userRepository.save).not.toHaveBeenCalled();
-      expect(warn).not.toHaveBeenCalled();
-      const logs = JSON.stringify([log.mock.calls, warn.mock.calls]);
-      expect(logs).not.toContain('replacement-secret-sentinel');
-      expect(logs).not.toContain('existing-hash');
-    },
-  );
 });
 
 describe('DatabaseInitService owner startup guard', () => {
@@ -145,11 +131,9 @@ describe('DatabaseInitService owner startup guard', () => {
       dataSource as never,
     );
     const internals = service as unknown as {
-      createDefaultAdmin: jest.Mock;
       cleanupUnusedDefaultOidcProviders: jest.Mock;
       cleanupExpiredAuthStates: jest.Mock;
     };
-    const createDefaultAdmin = (internals.createDefaultAdmin = jest.fn());
     const cleanupUnusedDefaultOidcProviders =
       (internals.cleanupUnusedDefaultOidcProviders = jest.fn());
     const cleanupExpiredAuthStates = (internals.cleanupExpiredAuthStates =
@@ -158,7 +142,6 @@ describe('DatabaseInitService owner startup guard', () => {
       service,
       userRepository,
       dataSource,
-      createDefaultAdmin,
       cleanupUnusedDefaultOidcProviders,
       cleanupExpiredAuthStates,
     };
@@ -170,7 +153,6 @@ describe('DatabaseInitService owner startup guard', () => {
 
     await context.service.onModuleInit();
 
-    expect(context.createDefaultAdmin).toHaveBeenCalledWith('default');
     expect(context.dataSource.query).toHaveBeenCalledWith(
       'CREATE UNIQUE INDEX IF NOT EXISTS UQ_users_single_owner ON users (isAdmin) WHERE isAdmin = 1',
     );
@@ -185,9 +167,74 @@ describe('DatabaseInitService owner startup guard', () => {
     await expect(context.service.onModuleInit()).rejects.toThrow(
       'Database contains 2 system owners',
     );
-    expect(context.createDefaultAdmin).not.toHaveBeenCalled();
     expect(context.dataSource.query).not.toHaveBeenCalled();
     expect(context.cleanupUnusedDefaultOidcProviders).not.toHaveBeenCalled();
     expect(context.cleanupExpiredAuthStates).not.toHaveBeenCalled();
+  });
+
+  it('reports duplicate owners when creating the SQLite owner index fails', async () => {
+    const context = createService();
+    context.userRepository.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(2);
+    context.dataSource.query.mockRejectedValue(
+      new QueryFailedError(
+        'CREATE UNIQUE INDEX',
+        [],
+        new Error('UNIQUE constraint failed'),
+      ),
+    );
+
+    await expect(context.service.onModuleInit()).rejects.toThrow(
+      'Database contains 2 system owners',
+    );
+    expect(context.cleanupUnusedDefaultOidcProviders).not.toHaveBeenCalled();
+    expect(context.cleanupExpiredAuthStates).not.toHaveBeenCalled();
+  });
+
+  it('rethrows unexpected SQLite index errors', async () => {
+    const context = createService();
+    context.userRepository.count.mockResolvedValue(1);
+    const failure = new QueryFailedError(
+      'CREATE UNIQUE INDEX',
+      [],
+      new Error('disk I/O error'),
+    );
+    context.dataSource.query.mockRejectedValue(failure);
+
+    await expect(context.service.onModuleInit()).rejects.toBe(failure);
+  });
+
+  it('does not create the partial index on MySQL', async () => {
+    const userRepository = {
+      count: jest.fn().mockResolvedValue(0),
+    };
+    const dataSource = {
+      query: jest.fn(),
+      options: { type: 'mysql' as const },
+    };
+    const service = new DatabaseInitService(
+      userRepository as never,
+      undefined as never,
+      undefined as never,
+      {
+        initializeStorage: jest.fn().mockResolvedValue({ guid: 'default' }),
+      } as never,
+      dataSource as never,
+    );
+    const internals = service as unknown as {
+      cleanupUnusedDefaultOidcProviders: jest.Mock;
+      cleanupExpiredAuthStates: jest.Mock;
+    };
+    internals.cleanupUnusedDefaultOidcProviders = jest.fn();
+    internals.cleanupExpiredAuthStates = jest.fn();
+
+    await service.onModuleInit();
+
+    expect(dataSource.query).not.toHaveBeenCalled();
+    expect(internals.cleanupUnusedDefaultOidcProviders).toHaveBeenCalledTimes(
+      1,
+    );
+    expect(internals.cleanupExpiredAuthStates).toHaveBeenCalledTimes(1);
   });
 });

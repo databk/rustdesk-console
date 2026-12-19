@@ -351,9 +351,8 @@ def main():
     target = {'os': 'linux', 'arch': arch, 'libc': libc}
     values = database_environment(parse_environment(options.config))
     values.setdefault('JWT_SECRET', secrets.token_urlsafe(48))
-    values.setdefault('ADMIN_PASSWORD', secrets.token_urlsafe(24))
-    if not values['JWT_SECRET'] or not values['ADMIN_PASSWORD']:
-        raise ValueError('JWT_SECRET and ADMIN_PASSWORD must be nonempty')
+    if not values['JWT_SECRET']:
+        raise ValueError('JWT_SECRET must be nonempty')
     port = int(values.get('PORT', '3000'))
     if not 1024 <= port <= 65535 or port == 21114:
         raise ValueError('Backend PORT must be an unprivileged port other than 21114')
@@ -431,7 +430,7 @@ def main():
                          and health('http://127.0.0.1:21114/api/system-update/health', current['backend'], 'backend')
                          and (IPC / 'control.sock').is_socket())
                 if ready:
-                    print('Installed and verified backend, web, API proxy and updater IPC. Initial credentials: /etc/rustdesk-console/backend.env (root only).')
+                    print('Installed and verified backend, web, API proxy and updater IPC. Open http://<host>:21114/setup to create the administrator account.')
                     return
             except (OSError, ValueError):
                 pass

@@ -36,7 +36,6 @@ async function fixture(t) {
     join(root, '.env'),
     [
       'JWT_SECRET=isolated-server-profile-test',
-      'ADMIN_PASSWORD=isolated-server-profile-test',
       `SERVER_MANAGEMENT_TOKEN=${token}`,
       'RUSTDESK_RELAY_ADDRESS=hbbr:21117',
       '',

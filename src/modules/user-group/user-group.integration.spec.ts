@@ -15,7 +15,6 @@ import { validate } from 'class-validator';
 import { DataSource, Repository } from 'typeorm';
 import request from 'supertest';
 import * as bcrypt from 'bcryptjs';
-import { DatabaseInitService } from '../../database/database-init.service';
 import { AdminGuard } from '../../common/guards/admin.guard';
 import { AddressBookPeerTag } from '../address-book/entities/address-book-peer-tag.entity';
 import { AddressBookPeer } from '../address-book/entities/address-book-peer.entity';
@@ -44,6 +43,8 @@ import { User, UserStatus } from '../user/entities/user.entity';
 import { UserService } from '../user/user.service';
 import { EmailService } from '../email/email.service';
 import { GeneralSettingsService } from '../settings/services/general-settings.service';
+import { SystemSetting } from '../settings/entities/system-setting.entity';
+import { SetupService } from '../setup/setup.service';
 import { UserGroupMembersDto, UserGroupQueryDto } from './dto/user-group.dto';
 import { UserGroup } from './entities/user-group.entity';
 import { UserGroupController } from './user-group.controller';
@@ -105,6 +106,7 @@ describe('User group integration', () => {
         AddressBookTag,
         AddressBookPeerTag,
         AddressBookRule,
+        SystemSetting,
       ],
     });
     await dataSource.initialize();
@@ -507,12 +509,11 @@ describe('User group integration', () => {
       undefined as never,
       undefined as never,
     );
-    const databaseInitService = new DatabaseInitService(
+    const setupService = new SetupService(
       userRepository,
-      undefined as never,
-      undefined as never,
-      userGroupService,
       dataSource,
+      userGroupService,
+      { record: jest.fn().mockResolvedValue(undefined) } as never,
     );
     const ldapService = new LdapService(
       userRepository,
@@ -529,11 +530,11 @@ describe('User group integration', () => {
       userGroupService,
     );
 
-    await (
-      databaseInitService as unknown as {
-        createDefaultAdmin(groupGuid: string): Promise<void>;
-      }
-    ).createDefaultAdmin(defaultGroup.guid);
+    await setupService.createInitialAdmin({
+      username: 'setup-owner',
+      email: 'owner@example.com',
+      password: 'setup-password',
+    });
 
     await authService.register({
       username: 'registered-user',
@@ -587,7 +588,7 @@ describe('User group integration', () => {
 
     const createdUsers = await userRepository.find({
       where: [
-        { username: 'databk' },
+        { username: 'setup-owner' },
         { username: 'registered-user' },
         { username: 'ldap-user' },
         { username: 'oidc-user' },
