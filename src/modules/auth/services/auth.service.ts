@@ -416,7 +416,8 @@ export class AuthService {
           deviceUuid,
           devInfo,
         ),
-      buildUserPayload: (user) => this.authResponseHelper.buildUserPayload(user),
+      buildUserPayload: (user) =>
+        this.authResponseHelper.buildUserPayload(user),
     };
     return this.tfaService.handleEnforceTfaSetupVerify(
       secret,

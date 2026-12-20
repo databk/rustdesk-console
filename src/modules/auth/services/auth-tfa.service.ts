@@ -204,10 +204,7 @@ export class AuthTfaService {
     userInfo.other.tfa_pending_secret = secret;
     user.setUserInfo(userInfo);
 
-    await this.userRepository.update(
-      { guid: user.guid },
-      { info: user.info },
-    );
+    await this.userRepository.update({ guid: user.guid }, { info: user.info });
 
     return {
       secret,
@@ -248,8 +245,7 @@ export class AuthTfaService {
 
     const userInfo = user.getUserInfo();
     const pendingSecret = userInfo.other?.tfa_pending_secret as
-      | string
-      | undefined;
+      string | undefined;
 
     if (!pendingSecret) {
       throw new UnauthorizedException({
@@ -346,8 +342,7 @@ export class AuthTfaService {
     if (session.method === 'enforce_tfa_setup') {
       const userInfo = user.getUserInfo();
       const pendingSecret = userInfo.other?.tfa_pending_secret as
-        | string
-        | undefined;
+        string | undefined;
 
       if (!pendingSecret) {
         throw new UnauthorizedException({

@@ -247,7 +247,9 @@ export class CustomClientService {
   ): Promise<string> {
     const build = await this.findOwnedBuild(uuid, userGuid);
     if (build.configName) {
-      const ext = filename.includes('.') ? filename.slice(filename.lastIndexOf('.')) : '';
+      const ext = filename.includes('.')
+        ? filename.slice(filename.lastIndexOf('.'))
+        : '';
       return `${build.configName}${ext}`;
     }
     return filename;

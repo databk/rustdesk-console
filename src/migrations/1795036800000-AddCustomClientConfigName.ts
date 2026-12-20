@@ -1,9 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 import { isMySqlFamily } from '../database/mysql-dialect';
 
-export class AddCustomClientConfigName1795036800000
-  implements MigrationInterface
-{
+export class AddCustomClientConfigName1795036800000 implements MigrationInterface {
   name = 'AddCustomClientConfigName1795036800000';
 
   async up(queryRunner: QueryRunner): Promise<void> {

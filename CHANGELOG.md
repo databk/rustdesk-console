@@ -1,3 +1,23 @@
+# [1.15.0](https://github.com/databk/rustdesk-console/compare/1.14.0...1.15.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* **auth:** enforce TFA setup flow and prevent self-lockout ([#601](https://github.com/databk/rustdesk-console/issues/601)) ([b1ea740](https://github.com/databk/rustdesk-console/commit/b1ea7407ab0e62f9687e207b4feceaee3eb60703)), closes [#596](https://github.com/databk/rustdesk-console/issues/596) [#596](https://github.com/databk/rustdesk-console/issues/596)
+* **ci:** update PKG_VERSION in luci-app Makefile for nightly builds ([#594](https://github.com/databk/rustdesk-console/issues/594)) ([96ecfaa](https://github.com/databk/rustdesk-console/commit/96ecfaa42a2eaaf0c46ea12b5453af9d6d8fca5e))
+* **devices:** stop sysinfo retry storms for deleted devices ([#590](https://github.com/databk/rustdesk-console/issues/590)) ([#591](https://github.com/databk/rustdesk-console/issues/591)) ([004e70a](https://github.com/databk/rustdesk-console/commit/004e70a13c04b9b905137d0139af1f89755fc16d))
+* **openwrt:** reset luci-app PKG_RELEASE to 1 ([#595](https://github.com/databk/rustdesk-console/issues/595)) ([897646c](https://github.com/databk/rustdesk-console/commit/897646c63da1029cc0c4894f2058adc5cedacc8e))
+
+
+### Features
+
+* **ci:** add OpenWrt APK build to nightly workflow ([#592](https://github.com/databk/rustdesk-console/issues/592)) ([7ce96c5](https://github.com/databk/rustdesk-console/commit/7ce96c5902f6718b69456a51397fbf58df3eb365))
+* **custom-client:** add optional configName for custom download filename ([#600](https://github.com/databk/rustdesk-console/issues/600)) ([540df9c](https://github.com/databk/rustdesk-console/commit/540df9cc94d5d6247608176b31913ab0d3e7c3c1)), closes [#599](https://github.com/databk/rustdesk-console/issues/599)
+* **luci:** add i18n support with zh_Hans translation ([#602](https://github.com/databk/rustdesk-console/issues/602)) ([7302f2f](https://github.com/databk/rustdesk-console/commit/7302f2faf56c59dccc6df2be5fac226d583b1dd7))
+* **setup:** initialize the first administrator from the web UI ([#597](https://github.com/databk/rustdesk-console/issues/597)) ([4800c8a](https://github.com/databk/rustdesk-console/commit/4800c8a62b2e9b269f3a1443166e3f2adb818ab9))
+
+
+
 # [1.14.0](https://github.com/databk/rustdesk-console/compare/1.13.0...1.14.0) (2026-12-09)
 
 
@@ -74,24 +94,6 @@
 * **logging:** add LOG_LEVEL environment variable ([#499](https://github.com/databk/rustdesk-console/issues/499)) ([a8368c3](https://github.com/databk/rustdesk-console/commit/a8368c3a4efdfadea5bc2bad7d9d287cb411237d)), closes [#494](https://github.com/databk/rustdesk-console/issues/494)
 * **logging:** configurable log level, DB logging, request logging and audit coverage ([#533](https://github.com/databk/rustdesk-console/issues/533)) ([55ac780](https://github.com/databk/rustdesk-console/commit/55ac780fe1dc917baeccba13e9a7f8d9636c8197))
 * **openwrt:** add native APK packages with procd and LuCI ([#496](https://github.com/databk/rustdesk-console/issues/496)) ([c28415f](https://github.com/databk/rustdesk-console/commit/c28415fbd3465312e38d081b62c01d4eb6caabc4))
-
-
-
-# [1.11.0](https://github.com/databk/rustdesk-console/compare/1.10.0...1.11.0) (2026-11-08)
-
-
-### Bug Fixes
-
-* **compose:** persist native server data and connect the relay control channel ([#460](https://github.com/databk/rustdesk-console/issues/460)) ([c18c93f](https://github.com/databk/rustdesk-console/commit/c18c93f6e2ba6a2a72f078d10a5162f9cbc5d5c6))
-* **devices:** add opt-in isolation for cloned client UUIDs ([#464](https://github.com/databk/rustdesk-console/issues/464)) ([9a7cebe](https://github.com/databk/rustdesk-console/commit/9a7cebed4f99e09e9a0b3599244f6e866a9de465))
-* **oidc:** accept apiDomain sent by recent RustDesk clients ([#483](https://github.com/databk/rustdesk-console/issues/483)) ([80fa383](https://github.com/databk/rustdesk-console/commit/80fa383a20c6571bcd7929d121aa66cad14d2270))
-* **server-management:** show a relay that reuses the primary node id ([#469](https://github.com/databk/rustdesk-console/issues/469)) ([e277c54](https://github.com/databk/rustdesk-console/commit/e277c54cde15aa17f3d2faac9a0d48f02f299bc2))
-
-
-### Features
-
-* **audit:** record canonical actions for console audit ([#490](https://github.com/databk/rustdesk-console/issues/490)) ([47c5092](https://github.com/databk/rustdesk-console/commit/47c5092194e632777167c8580ad0f9de6bc04541))
-* **settings:** manage device clone isolation via general settings UI/API ([#471](https://github.com/databk/rustdesk-console/issues/471)) ([bde2a7d](https://github.com/databk/rustdesk-console/commit/bde2a7d009ca1bf267bf6d4c4d70da1055ff0373))
 
 
 
