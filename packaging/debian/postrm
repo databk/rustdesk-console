@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+SERVICE_USER=rustdesk-console
+SERVICE_GROUP=rustdesk-console
+DATA_DIR=/var/lib/rustdesk-console
+
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+if [ "${1:-}" = purge ]; then
+  rm -rf "$DATA_DIR" /etc/rustdesk-console
+  if getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+    userdel "$SERVICE_USER" >/dev/null 2>&1 || true
+  fi
+  if getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+    groupdel "$SERVICE_GROUP" >/dev/null 2>&1 || true
+  fi
+fi
+
+exit 0
