@@ -1,0 +1,29 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: rustdesk-console
+Source: https://github.com/databk/rustdesk-console
+Comment: The frontend static assets are extracted from the official
+ rustdesk-console-web container image. The SEA runtime embeds the Node.js
+ runtime and third-party npm modules, which remain under their respective
+ licenses; license files for packaged npm modules are included with the
+ node_modules directory. The Debian package is not an official RustDesk
+ Console release artifact.
+
+Files: *
+Copyright: RustDesk Console contributors
+License: AGPL-3.0-only
+
+License: AGPL-3.0-only
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU Affero General Public License as published by the Free
+ Software Foundation, version 3 of the License.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+ details.
+ .
+ You should have received a copy of the GNU Affero General Public License
+ along with this program. If not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU Affero General Public License
+ version 3 can be found in /usr/share/common-licenses/AGPL-3.

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+. "$(dirname -- "$0")/../scripts/common.sh"
+
+usage() {
+  echo "usage: $0 <output-dir>" >&2
+  exit 1
+}
+
+[ "$#" -ge 1 ] || usage
+OUT_DIR="$1"
+
+require_backend_version
+
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+  x86_64|amd64) FNPACK_ARCH="amd64" ;;
+  aarch64|arm64) FNPACK_ARCH="arm" ;;
+  *)
+    echo "Unsupported fnpack build host architecture: $HOST_ARCH" >&2
+    exit 1
+    ;;
+esac
+
+COMPOSE_TEMPLATE="$PACKAGING_DIR/fnos/docker/template/app/docker/docker-compose.yaml"
+grep -Fq "image: $BACKEND_IMAGE" "$COMPOSE_TEMPLATE"
+grep -Fq "image: $FRONTEND_IMAGE" "$COMPOSE_TEMPLATE"
+
+WORK="$(mktemp -d)"
+cleanup() {
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+FNPACK="$WORK/fnpack"
+download_fnpack "$FNPACK_ARCH" "$FNPACK"
+
+PKG_DIR="$WORK/rustdesk-console"
+mkdir -p "$PKG_DIR"
+cp -a "$PACKAGING_DIR/fnos/docker/template/." "$PKG_DIR/"
+
+sed \
+  -e "s/@VERSION@/$VERSION/g" \
+  "$PACKAGING_DIR/fnos/docker/template/manifest" > "$PKG_DIR/manifest"
+
+mkdir -p "$PKG_DIR/wizard" "$PKG_DIR/app/ui/images"
+install -m 0644 "$PACKAGING_DIR/assets/icon-64.png" "$PKG_DIR/ICON.PNG"
+install -m 0644 "$PACKAGING_DIR/assets/icon-256.png" "$PKG_DIR/ICON_256.PNG"
+install -m 0644 "$PACKAGING_DIR/assets/icon-64.png" \
+  "$PKG_DIR/app/ui/images/icon_64.png"
+install -m 0644 "$PACKAGING_DIR/assets/icon-256.png" \
+  "$PKG_DIR/app/ui/images/icon_256.png"
+
+chmod 0755 "$PKG_DIR"/cmd/*
+find "$PKG_DIR" -type d -exec chmod 0755 {} +
+find "$PKG_DIR" -type f -exec chmod 0644 {} +
+chmod 0755 "$PKG_DIR"/cmd/*
+
+FNPACK_OUT="$WORK/fnpack-output"
+mkdir -p "$FNPACK_OUT"
+(
+  cd "$FNPACK_OUT"
+  "$FNPACK" build --nosign --directory "$PKG_DIR"
+)
+
+mapfile -t BUILT < <(find "$WORK" -type f -name '*.fpk' -print)
+if [ "${#BUILT[@]}" -ne 1 ]; then
+  echo "Expected exactly one fnpack output, found ${#BUILT[@]}" >&2
+  printf '  %s\n' "${BUILT[@]}" >&2
+  exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+TARGET_FPK="$OUT_DIR/rustdesk-console-fnos-docker-${VERSION}.fpk"
+mv -f "${BUILT[0]}" "$TARGET_FPK"
+
+printf 'Built %s (unsigned; not for publishing)\n' "$TARGET_FPK"

@@ -1,0 +1,53 @@
+#!/bin/bash
+set -eu
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+ENV_DIR="${TRIM_PKGETC:?}"
+VAR_DIR="${TRIM_PKGVAR:?}"
+ENV_FILE="$ENV_DIR/backend.env"
+
+fail() {
+  if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" >> "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+  fi
+  printf '%s\n' "$1" >&2
+  exit 1
+}
+
+umask 077
+mkdir -p "$ENV_DIR" "$VAR_DIR" || fail "Failed to create RustDesk Console configuration directories."
+chmod 700 "$ENV_DIR" "$VAR_DIR" 2>/dev/null || true
+
+if [ ! -f "$ENV_FILE" ]; then
+  {
+    printf '%s\n' '# RustDesk Console configuration'
+    printf '%s\n' '# JWT_SECRET is generated on first install; keep this file private.'
+    printf '%s\n' 'LOG_LEVEL=log'
+    printf '%s\n' 'TRUSTED_PROXY=false'
+  } > "$ENV_FILE" || fail "Failed to create $ENV_FILE."
+fi
+
+if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE"; then
+  secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" || fail "Failed to generate JWT_SECRET."
+  case "$secret" in
+    *[!a-f0-9]*|'') fail "Generated JWT_SECRET has an unexpected format." ;;
+  esac
+  [ "${#secret}" -eq 64 ] || fail "Generated JWT_SECRET has an unexpected length."
+  tmp="$ENV_FILE.tmp.$$"
+  {
+    grep -Ev '^JWT_SECRET=' "$ENV_FILE" || true
+    printf 'JWT_SECRET=%s\n' "$secret"
+  } > "$tmp" || {
+    rm -f "$tmp"
+    fail "Failed to update $ENV_FILE."
+  }
+  chmod 600 "$tmp" || {
+    rm -f "$tmp"
+    fail "Failed to secure $ENV_FILE."
+  }
+  mv -f "$tmp" "$ENV_FILE" || fail "Failed to replace $ENV_FILE."
+fi
+
+chmod 600 "$ENV_FILE" || fail "Failed to secure $ENV_FILE."
+exit 0

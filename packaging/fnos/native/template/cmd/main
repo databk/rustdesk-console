@@ -1,0 +1,213 @@
+#!/bin/bash
+set -u
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+umask 077
+
+ENV_DIR="${TRIM_PKGETC:?}"
+VAR_DIR="${TRIM_PKGVAR:?}"
+APP_DIR="${TRIM_APPDEST:?}/backend"
+PUBLIC_DIR="${TRIM_APPDEST:?}/public"
+ENV_FILE="$ENV_DIR/backend.env"
+BIN="$APP_DIR/rustdesk-console"
+PID_FILE="$VAR_DIR/rustdesk-console.pid"
+LOG_FILE="$VAR_DIR/rustdesk-console.log"
+
+log_msg() {
+  printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date)" "$*" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+fail() {
+  if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" >> "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+  fi
+  printf '%s\n' "$1" >&2
+  log_msg "$1"
+}
+
+ensure_config() {
+  umask 077
+  mkdir -p "$ENV_DIR" "$VAR_DIR" 2>/dev/null || return 1
+  chmod 700 "$ENV_DIR" "$VAR_DIR" 2>/dev/null || true
+
+  if [ ! -f "$ENV_FILE" ]; then
+    {
+      printf '%s\n' '# RustDesk Console configuration'
+      printf '%s\n' '# JWT_SECRET is generated on first install; keep this file private.'
+      printf '%s\n' 'LOG_LEVEL=log'
+      printf '%s\n' 'TRUSTED_PROXY=false'
+    } > "$ENV_FILE" || return 1
+  fi
+
+  if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE"; then
+    secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" || return 1
+    case "$secret" in
+      *[!a-f0-9]*|'') return 1 ;;
+    esac
+    [ "${#secret}" -eq 64 ] || return 1
+    tmp="$ENV_FILE.tmp.$$"
+    {
+      grep -Ev '^JWT_SECRET=' "$ENV_FILE" || true
+      printf 'JWT_SECRET=%s\n' "$secret"
+    } > "$tmp" || {
+      rm -f "$tmp"
+      return 1
+    }
+    chmod 600 "$tmp" || {
+      rm -f "$tmp"
+      return 1
+    }
+    mv -f "$tmp" "$ENV_FILE" || return 1
+  fi
+
+  chmod 600 "$ENV_FILE" 2>/dev/null || return 1
+  return 0
+}
+
+load_env() {
+  [ -f "$ENV_FILE" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      ''|'#'*) continue ;;
+      *=*) key=${line%%=*}; value=${line#*=} ;;
+      *) continue ;;
+    esac
+    case "$key" in
+      ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) continue ;;
+    esac
+    case "$value" in
+      \'*\'|\"*\") value=${value#?}; value=${value%?} ;;
+    esac
+    export "$key=$value"
+  done < "$ENV_FILE"
+}
+
+read_pid() {
+  [ -f "$PID_FILE" ] || return 1
+  pid="$(head -n 1 "$PID_FILE" 2>/dev/null | tr -d '[:space:]')"
+  case "$pid" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  printf '%s\n' "$pid"
+}
+
+pid_alive() {
+  pid="$(read_pid)" || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+
+status_app() {
+  if pid_alive; then
+    return 0
+  fi
+  rm -f "$PID_FILE" 2>/dev/null || true
+  return 1
+}
+
+start_app() {
+  if pid_alive; then
+    return 0
+  fi
+  rm -f "$PID_FILE" 2>/dev/null || true
+
+  if ! ensure_config; then
+    fail "Failed to prepare RustDesk Console configuration in $ENV_DIR."
+    return 1
+  fi
+  if [ ! -x "$BIN" ]; then
+    fail "RustDesk Console executable is missing: $BIN"
+    return 1
+  fi
+  if [ ! -f "$PUBLIC_DIR/index.html" ]; then
+    fail "RustDesk Console frontend is missing: $PUBLIC_DIR"
+    return 1
+  fi
+
+  load_env
+  export NODE_ENV=production
+  export PUBLIC_DIR="${TRIM_APPDEST:?}/public"
+  export DATA_DIR="$VAR_DIR"
+  export HOST=0.0.0.0
+  export PORT="${TRIM_SERVICE_PORT:-21114}"
+  export DB_TYPE=sqlite
+
+  log_msg "Starting RustDesk Console on port $PORT"
+  if ! (cd "$APP_DIR" && "$BIN" migrate) >> "$LOG_FILE" 2>&1; then
+    fail "Database migration failed. See $LOG_FILE for details."
+    return 1
+  fi
+
+  (cd "$APP_DIR" && exec "$BIN") >> "$LOG_FILE" 2>&1 &
+  pid=$!
+  if ! printf '%s\n' "$pid" > "$PID_FILE"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    fail "Failed to write PID file $PID_FILE."
+    return 1
+  fi
+
+  sleep 1
+  if ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$PID_FILE" 2>/dev/null || true
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ] && [ -s "$LOG_FILE" ]; then
+      tail -n 20 "$LOG_FILE" >> "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+    fi
+    fail "RustDesk Console failed to start. See $LOG_FILE for details."
+    return 1
+  fi
+  return 0
+}
+
+stop_app() {
+  pid="$(read_pid)" || {
+    rm -f "$PID_FILE" 2>/dev/null || true
+    return 0
+  }
+  if ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$PID_FILE" 2>/dev/null || true
+    return 0
+  fi
+
+  log_msg "Stopping RustDesk Console (PID $pid)"
+  kill -TERM "$pid" 2>/dev/null || true
+  count=0
+  while kill -0 "$pid" 2>/dev/null && [ "$count" -lt 20 ]; do
+    sleep 1
+    count=$((count + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    log_msg "RustDesk Console did not stop after 20s; sending SIGKILL"
+    kill -KILL "$pid" 2>/dev/null || true
+    count=0
+    while kill -0 "$pid" 2>/dev/null && [ "$count" -lt 5 ]; do
+      sleep 1
+      count=$((count + 1))
+    done
+  fi
+  rm -f "$PID_FILE" 2>/dev/null || true
+  return 0
+}
+
+case "${1:-}" in
+  start)
+    if start_app; then
+      exit 0
+    fi
+    exit 1
+    ;;
+  stop)
+    if stop_app; then
+      exit 0
+    fi
+    exit 1
+    ;;
+  status)
+    if status_app; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *)
+    fail "Unknown command: ${1:-}"
+    exit 1
+    ;;
+esac

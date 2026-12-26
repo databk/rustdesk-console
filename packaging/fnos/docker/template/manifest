@@ -1,0 +1,15 @@
+appname=rustdesk-console
+version="@VERSION@"
+display_name="RustDesk Console"
+desc="Self-hosted RustDesk Console using the official backend and web containers. No bundled RustDesk server (hbbs/hbbr)."
+source=thirdparty
+platform=all
+maintainer="RustDesk Console contributors"
+maintainer_url="https://github.com/databk/rustdesk-console"
+os_min_version=1.1.3100
+desktop_uidir=ui
+desktop_applaunchname=rustdesk-console.main
+service_port=21114
+checkport=true
+ctl_stop=true
+disable_authorization_path=true

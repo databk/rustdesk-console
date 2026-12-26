@@ -1,0 +1,6 @@
+#!/bin/sh
+# Keep configuration and data on uninstall. DSM also runs the old package's
+# postuninst during an upgrade, so this script must be a no-op.
+set -u
+
+exit 0

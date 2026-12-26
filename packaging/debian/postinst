@@ -1,0 +1,72 @@
+#!/bin/sh
+set -eu
+umask 077
+
+SERVICE_USER=rustdesk-console
+SERVICE_GROUP=rustdesk-console
+CONFIG_DIR=/etc/rustdesk-console
+ENV_FILE="$CONFIG_DIR/backend.env"
+DATA_DIR=/var/lib/rustdesk-console
+SERVICE_NAME=rustdesk-console.service
+
+if ! getent group "$SERVICE_GROUP" >/dev/null 2>&1; then
+  groupadd --system "$SERVICE_GROUP"
+fi
+if ! getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+  useradd --system \
+    --gid "$SERVICE_GROUP" \
+    --home-dir "$DATA_DIR" \
+    --no-create-home \
+    --shell /usr/sbin/nologin \
+    "$SERVICE_USER"
+fi
+
+install -d -m 0750 "$CONFIG_DIR"
+chown root:root "$CONFIG_DIR"
+install -d -o "$SERVICE_USER" -g "$SERVICE_GROUP" -m 0750 "$DATA_DIR"
+chown "$SERVICE_USER:$SERVICE_GROUP" "$DATA_DIR"
+
+if [ ! -f "$ENV_FILE" ]; then
+  cat > "$ENV_FILE" <<'EOF'
+# RustDesk Console backend configuration.
+DB_TYPE=sqlite
+PUBLIC_DIR=/usr/lib/rustdesk-console/public
+DATA_DIR=/var/lib/rustdesk-console
+PORT=21114
+HOST=0.0.0.0
+LOG_LEVEL=log
+JWT_SECRET=
+EOF
+fi
+
+if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE"; then
+  secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  case "$secret" in
+    *[!a-f0-9]*|'') echo "Failed to generate JWT_SECRET" >&2; exit 1 ;;
+  esac
+  if [ "${#secret}" -ne 64 ]; then
+    echo "Generated JWT_SECRET has an unexpected length" >&2
+    exit 1
+  fi
+  tmp="${ENV_FILE}.tmp.$$"
+  {
+    grep -Ev '^JWT_SECRET=' "$ENV_FILE" || true
+    printf 'JWT_SECRET=%s\n' "$secret"
+  } > "$tmp"
+  chmod 0600 "$tmp"
+  chown root:root "$tmp"
+  mv -f "$tmp" "$ENV_FILE"
+fi
+
+chown root:root "$ENV_FILE"
+chmod 0600 "$ENV_FILE"
+
+if [ "${1:-}" = configure ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+  if ! systemctl restart "$SERVICE_NAME" >/dev/null 2>&1; then
+    echo "Warning: $SERVICE_NAME failed to start; inspect the journal for details." >&2
+  fi
+fi
+
+exit 0

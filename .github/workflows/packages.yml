@@ -1,0 +1,360 @@
+name: Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish verified packages to a GitHub Release (requires running from a tag)'
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - '*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Extract official frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Verify tag identity
+        env:
+          PUBLISH_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish || false }}
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -n 1)"
+          if [ -z "$VERSION" ]; then
+            echo "Unable to read version from package.json" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME#v}"
+            if [ "$TAG" != "$VERSION" ]; then
+              echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${VERSION}" >&2
+              exit 1
+            fi
+          elif [ "$PUBLISH_REQUESTED" = "true" ]; then
+            echo "Publishing requires running this workflow from a tag (for example, ${VERSION})." >&2
+            exit 1
+          fi
+
+      - name: Extract pinned frontend image
+        run: bash packaging/scripts/extract-frontend.sh dist/frontend
+
+      - name: Upload extracted frontend
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-static
+          path: dist/frontend
+          if-no-files-found: error
+          retention-days: 3
+
+  build-debian:
+    name: Build Debian package (${{ matrix.arch }})
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Download extracted frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-static
+          path: dist/frontend
+
+      - name: Build .deb
+        env:
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: bash packaging/debian/build.sh "${{ matrix.arch }}" dist/out dist/frontend
+
+      - name: Generate package checksum
+        run: |
+          set -euo pipefail
+          cd dist/out
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "Expected exactly one Debian package, found ${#files[@]}" >&2
+            exit 1
+          fi
+          sha256sum "${files[0]}" > "${files[0]}.sha256"
+
+      - name: Upload Debian package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-debian-${{ matrix.arch }}
+          path: dist/out
+          if-no-files-found: error
+
+  build-synology:
+    name: Build Synology SPK (${{ matrix.arch }})
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: armv8
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Download extracted frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-static
+          path: dist/frontend
+
+      - name: Build .spk
+        env:
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: bash packaging/synology/build.sh "${{ matrix.arch }}" dist/out dist/frontend
+
+      - name: Generate package checksum
+        run: |
+          set -euo pipefail
+          cd dist/out
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "Expected exactly one Synology package, found ${#files[@]}" >&2
+            exit 1
+          fi
+          sha256sum "${files[0]}" > "${files[0]}.sha256"
+
+      - name: Upload Synology package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-synology-${{ matrix.arch }}
+          path: dist/out
+          if-no-files-found: error
+
+  build-fnos-native:
+    name: Build fnOS Native FPK (${{ matrix.platform }})
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86
+            runner: ubuntu-latest
+          - platform: arm
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Download extracted frontend
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-static
+          path: dist/frontend
+
+      - name: Build .fpk
+        env:
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: bash packaging/fnos/build-native.sh "${{ matrix.platform }}" dist/out dist/frontend
+
+      - name: Generate package checksum
+        run: |
+          set -euo pipefail
+          cd dist/out
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "Expected exactly one fnOS Native package, found ${#files[@]}" >&2
+            exit 1
+          fi
+          sha256sum "${files[0]}" > "${files[0]}.sha256"
+
+      - name: Upload fnOS Native package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-fnos-native-${{ matrix.platform }}
+          path: dist/out
+          if-no-files-found: error
+
+  build-fnos-docker:
+    name: Build fnOS Docker FPK
+    needs: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build .fpk
+        env:
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: bash packaging/fnos/build-docker.sh dist/out
+
+      - name: Generate package checksum
+        run: |
+          set -euo pipefail
+          cd dist/out
+          shopt -s nullglob
+          files=(*)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "Expected exactly one fnOS Docker package, found ${#files[@]}" >&2
+            exit 1
+          fi
+          sha256sum "${files[0]}" > "${files[0]}.sha256"
+
+      - name: Upload fnOS Docker package
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-fnos-docker
+          path: dist/out
+          if-no-files-found: error
+
+  bundle:
+    name: Verify and bundle packages
+    needs:
+      - build-debian
+      - build-synology
+      - build-fnos-native
+      - build-fnos-docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: dist/release
+          merge-multiple: true
+
+      - name: Verify checksums and create consolidated SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist/release
+          shopt -s nullglob
+          sums=(*.sha256)
+          if [ "${#sums[@]}" -ne 7 ]; then
+            echo "Expected 7 per-package checksums, found ${#sums[@]}" >&2
+            exit 1
+          fi
+          for sum in "${sums[@]}"; do
+            sha256sum -c "$sum"
+          done
+          rm -f -- *.sha256
+          artifacts=()
+          for file in *; do
+            if [ -f "$file" ] && [ "$file" != "SHA256SUMS" ]; then
+              artifacts+=("$file")
+            fi
+          done
+          if [ "${#artifacts[@]}" -ne 7 ]; then
+            echo "Expected 7 packages, found ${#artifacts[@]}: ${artifacts[*]:-none}" >&2
+            exit 1
+          fi
+          printf '%s\n' "${artifacts[@]}" | LC_ALL=C sort | while IFS= read -r file; do
+            sha256sum "$file"
+          done > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload verified package bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages-bundle
+          path: dist/release
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs:
+      - frontend
+      - build-debian
+      - build-synology
+      - build-fnos-native
+      - build-fnos-docker
+      - bundle
+    if: >-
+      ${{
+        !cancelled() &&
+        github.event_name == 'workflow_dispatch' &&
+        inputs.publish == true &&
+        needs.frontend.result == 'success' &&
+        needs.build-debian.result == 'success' &&
+        needs.build-synology.result == 'success' &&
+        needs.build-fnos-native.result == 'success' &&
+        needs.build-fnos-docker.result == 'success' &&
+        needs.bundle.result == 'success'
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Require a tag ref
+        run: |
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
+            echo "Publishing requires running this workflow from a Git tag." >&2
+            exit 1
+          fi
+
+      - name: Download verified package bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: packages-bundle
+          path: dist/release
+
+      - name: Verify consolidated checksums
+        working-directory: dist/release
+        run: sha256sum -c SHA256SUMS
+
+      - name: Publish artifacts to GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: dist/release/*
+          fail_on_unmatched_files: true

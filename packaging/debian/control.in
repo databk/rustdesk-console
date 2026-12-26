@@ -1,0 +1,13 @@
+Package: rustdesk-console
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: RustDesk Console contributors <noreply@github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: libc6 (>= 2.36), libstdc++6, libatomic1, ca-certificates
+Section: admin
+Priority: optional
+Homepage: https://github.com/databk/rustdesk-console
+Description: self-hosted RustDesk Console
+ RustDesk Console is a self-hosted management console for RustDesk. This
+ package contains the Console backend and the official web frontend, without
+ the RustDesk relay server (hbbs/hbbr).

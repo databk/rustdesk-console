@@ -1,0 +1,14 @@
+#!/bin/sh
+# Prepare the package data directory and configuration after installation.
+set -u
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+. "$SCRIPT_DIR/service-setup.sh"
+
+require_package_env || exit 1
+
+if ! ensure_env; then
+  fail_message "Failed to initialize RustDesk Console configuration in $SYNOPKG_PKGVAR."
+  exit 1
+fi
+exit 0
