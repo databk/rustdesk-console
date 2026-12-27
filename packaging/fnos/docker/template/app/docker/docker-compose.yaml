@@ -1,0 +1,27 @@
+services:
+  backend:
+    image: databk/rustdesk-console:1.15.0@sha256:1470c0b11bb90a373c5e275296911d2054ea73f6ff3d69d922ceeca158af28e2
+    container_name: rustdesk-console-fnos
+    restart: unless-stopped
+    env_file:
+      - "${TRIM_PKGETC}/backend.env"
+    environment:
+      NODE_ENV: production
+      DB_TYPE: sqlite
+      DATA_DIR: /data
+      PORT: "3000"
+      DB_MIGRATE_ON_START: "1"
+      TRUSTED_PROXY: "true"
+    volumes:
+      - "${TRIM_PKGVAR}:/data"
+
+  web:
+    image: databk/rustdesk-console-web:1.10.0@sha256:3fa15724984f3dd6dae44cdb4f2a2c7b0e05baf23d06c2b8113d75057488352b
+    container_name: rustdesk-console-web-fnos
+    restart: unless-stopped
+    ports:
+      - "${TRIM_SERVICE_PORT}:80"
+    environment:
+      BACKEND_URL: http://backend:3000
+    depends_on:
+      - backend

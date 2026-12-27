@@ -1,0 +1,35 @@
+#!/bin/bash
+set -u
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+BACKEND_CONTAINER="rustdesk-console-fnos"
+WEB_CONTAINER="rustdesk-console-web-fnos"
+
+is_running() {
+  [ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" = "true" ]
+}
+
+fail() {
+  if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" >> "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+  fi
+  printf '%s\n' "$1" >&2
+}
+
+case "${1:-}" in
+  start|stop)
+    # fnOS starts and stops the Compose project declared in config/resource.
+    exit 0
+    ;;
+  status)
+    if is_running "$BACKEND_CONTAINER" && is_running "$WEB_CONTAINER"; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *)
+    fail "Unknown command: ${1:-}"
+    exit 1
+    ;;
+esac

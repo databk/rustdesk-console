@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+SERVICE_NAME=rustdesk-console.service
+
+case "${1:-}" in
+  remove)
+    if [ -d /run/systemd/system ]; then
+      systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+      systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true
+    fi
+    ;;
+  upgrade|deconfigure)
+    if [ -d /run/systemd/system ]; then
+      systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+
+exit 0

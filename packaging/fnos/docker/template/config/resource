@@ -1,0 +1,10 @@
+{
+  "docker-project": {
+    "projects": [
+      {
+        "name": "rustdesk-console",
+        "path": "docker"
+      }
+    ]
+  }
+}

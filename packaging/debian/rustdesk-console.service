@@ -1,0 +1,31 @@
+[Unit]
+Description=RustDesk Console
+Documentation=https://github.com/databk/rustdesk-console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rustdesk-console
+Group=rustdesk-console
+WorkingDirectory=/var/lib/rustdesk-console
+EnvironmentFile=/etc/rustdesk-console/backend.env
+ExecStartPre=/usr/lib/rustdesk-console/backend/rustdesk-console migrate
+ExecStart=/usr/lib/rustdesk-console/backend/rustdesk-console
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120s
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/rustdesk-console
+
+[Install]
+WantedBy=multi-user.target

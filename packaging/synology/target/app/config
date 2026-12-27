@@ -1,0 +1,16 @@
+{
+  ".url": {
+    "com.synocommunity.packages.rustdesk-console": {
+      "title": "RustDesk Console",
+      "desc": "Self-hosted RustDesk Console",
+      "icon": "images/rustdesk-console-{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "21114",
+      "url": "/",
+      "allUsers": true,
+      "grantPrivilege": "all",
+      "advanceGrantPrivilege": true
+    }
+  }
+}

@@ -16,6 +16,10 @@ import {
   resolveLogLevels,
 } from './common/logging/log-level.util';
 import { requestLoggingMiddleware } from './common/logging/request-logging.middleware';
+import {
+  createStaticFrontendMiddleware,
+  resolveStaticFrontendDir,
+} from './common/static/static-frontend';
 
 export async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -48,6 +52,21 @@ export async function bootstrap() {
   // Bind the request-scoped RBAC cache before the remaining middleware so
   // guards, interceptors and handlers all share one authorization snapshot.
   app.use(rbacRequestScopeMiddleware);
+  // Optional single-origin frontend hosting. API requests pass through, and
+  // serving static assets before the maintenance fence keeps the SPA usable
+  // while API writes are paused.
+  const publicDirSetting = process.env.PUBLIC_DIR?.trim();
+  if (publicDirSetting) {
+    const publicDir = resolveStaticFrontendDir(publicDirSetting);
+    if (publicDir) {
+      app.use(createStaticFrontendMiddleware(publicDir));
+      logger.log(`Serving frontend static files from: ${publicDir}`);
+    } else {
+      logger.warn(
+        `PUBLIC_DIR "${publicDirSetting}" is not a directory; static frontend hosting is disabled`,
+      );
+    }
+  }
   // Direct backend clients must also respect the persistent maintenance fence.
   app.use((request: Request, response: Response, next: NextFunction) => {
     const isSystemUpdateStatusRequest =
