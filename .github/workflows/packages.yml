@@ -3,53 +3,78 @@ name: Packages
 on:
   workflow_dispatch:
     inputs:
-      publish:
-        description: 'Publish verified packages to a GitHub Release (requires running from a packages-<version> tag)'
+      channel:
+        description: 'Release channel'
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - nightly
+      backend_version:
+        description: 'Stable backend Release version (stable channel only), e.g. 1.15.0'
+        required: false
+        default: ''
+        type: string
+      frontend_version:
+        description: 'Stable frontend Release version (stable channel only), e.g. 1.10.0'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Build Nightly even when the backend commit and images did not change (nightly channel only)'
         required: false
         default: false
         type: boolean
-  push:
-    tags:
-      - 'packages-*'
+  schedule:
+    # Run daily at 02:00 CST (18:00 UTC), after the 00:00 CST (16:00 UTC) Nightly workflows.
+    - cron: '0 18 * * *'
+
+concurrency:
+  group: packages-${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  frontend:
-    name: Extract official frontend
+  prepare:
+    name: Prepare package release
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    outputs:
+      should_build: ${{ steps.prepare.outputs.should_build }}
+      channel: ${{ steps.prepare.outputs.channel }}
+      package_version: ${{ steps.prepare.outputs.package_version }}
+      package_tag: ${{ steps.prepare.outputs.package_tag }}
+      release_name: ${{ steps.prepare.outputs.release_name }}
+      nightly_date: ${{ steps.prepare.outputs.nightly_date }}
+      backend_version: ${{ steps.prepare.outputs.backend_version }}
+      frontend_version: ${{ steps.prepare.outputs.frontend_version }}
+      backend_source_commit: ${{ steps.prepare.outputs.backend_source_commit }}
+      frontend_source_commit: ${{ steps.prepare.outputs.frontend_source_commit }}
+      backend_image: ${{ steps.prepare.outputs.backend_image }}
+      frontend_image: ${{ steps.prepare.outputs.frontend_image }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
-      - name: Verify package version and tag identity
+      - name: Resolve versions, images, and release state
+        id: prepare
         env:
-          PUBLISH_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish || false }}
-        run: |
-          set -euo pipefail
-          PACKAGE_VERSION="$(head -n 1 packaging/VERSION | tr -d '\r')"
-          if ! printf '%s' "$PACKAGE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-            echo "packaging/VERSION must contain a stable semantic version" >&2
-            exit 1
-          fi
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            if [ "${GITHUB_REF_NAME}" != "packages-${PACKAGE_VERSION}" ]; then
-              echo "Tag ${GITHUB_REF_NAME} does not match packages-${PACKAGE_VERSION}" >&2
-              exit 1
-            fi
-          elif [ "$PUBLISH_REQUESTED" = "true" ]; then
-            echo "Publishing requires running this workflow from the packages-${PACKAGE_VERSION} tag." >&2
-            exit 1
-          fi
-
-      - name: Extract pinned frontend image
-        run: bash packaging/scripts/extract-frontend.sh dist/frontend
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ github.event_name == 'schedule' && 'nightly' || inputs.channel }}
+          BACKEND_VERSION_INPUT: ${{ inputs.backend_version }}
+          FRONTEND_VERSION_INPUT: ${{ inputs.frontend_version }}
+          FORCE_NIGHTLY: ${{ github.event_name == 'workflow_dispatch' && inputs.force || false }}
+        run: bash packaging/scripts/prepare-packages.sh
 
       - name: Upload extracted frontend
+        if: steps.prepare.outputs.should_build == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: frontend-static
@@ -57,11 +82,31 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Upload release metadata
+        if: steps.prepare.outputs.should_build == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-metadata
+          path: dist/release-metadata
+          if-no-files-found: error
+          retention-days: 3
+
   build-debian:
     name: Build Debian package (${{ matrix.arch }})
-    needs: frontend
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_build == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      PACKAGE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
+      BACKEND_VERSION: ${{ needs.prepare.outputs.backend_version }}
+      FRONTEND_VERSION: ${{ needs.prepare.outputs.frontend_version }}
+      BACKEND_IMAGE: ${{ needs.prepare.outputs.backend_image }}
+      FRONTEND_IMAGE: ${{ needs.prepare.outputs.frontend_image }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.backend_source_commit }}
+      FRONTEND_SOURCE_COMMIT: ${{ needs.prepare.outputs.frontend_source_commit }}
+      NIGHTLY_DATE: ${{ needs.prepare.outputs.nightly_date }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,11 +119,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
-
-      - name: Resolve source commit
-        id: source
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Download extracted frontend
         uses: actions/download-artifact@v8
@@ -87,8 +130,6 @@ jobs:
           path: dist/frontend
 
       - name: Build .deb
-        env:
-          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: bash packaging/debian/build.sh "${{ matrix.arch }}" dist/out dist/frontend
 
       - name: Generate package checksum
@@ -112,9 +153,20 @@ jobs:
 
   build-synology:
     name: Build Synology SPK (${{ matrix.arch }})
-    needs: frontend
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_build == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      PACKAGE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
+      BACKEND_VERSION: ${{ needs.prepare.outputs.backend_version }}
+      FRONTEND_VERSION: ${{ needs.prepare.outputs.frontend_version }}
+      BACKEND_IMAGE: ${{ needs.prepare.outputs.backend_image }}
+      FRONTEND_IMAGE: ${{ needs.prepare.outputs.frontend_image }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.backend_source_commit }}
+      FRONTEND_SOURCE_COMMIT: ${{ needs.prepare.outputs.frontend_source_commit }}
+      NIGHTLY_DATE: ${{ needs.prepare.outputs.nightly_date }}
     strategy:
       fail-fast: false
       matrix:
@@ -127,11 +179,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
-
-      - name: Resolve source commit
-        id: source
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Download extracted frontend
         uses: actions/download-artifact@v8
@@ -140,8 +190,6 @@ jobs:
           path: dist/frontend
 
       - name: Build .spk
-        env:
-          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: bash packaging/synology/build.sh "${{ matrix.arch }}" dist/out dist/frontend
 
       - name: Generate package checksum
@@ -165,9 +213,20 @@ jobs:
 
   build-fnos-native:
     name: Build fnOS Native FPK (${{ matrix.platform }})
-    needs: frontend
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_build == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      PACKAGE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
+      BACKEND_VERSION: ${{ needs.prepare.outputs.backend_version }}
+      FRONTEND_VERSION: ${{ needs.prepare.outputs.frontend_version }}
+      BACKEND_IMAGE: ${{ needs.prepare.outputs.backend_image }}
+      FRONTEND_IMAGE: ${{ needs.prepare.outputs.frontend_image }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.backend_source_commit }}
+      FRONTEND_SOURCE_COMMIT: ${{ needs.prepare.outputs.frontend_source_commit }}
+      NIGHTLY_DATE: ${{ needs.prepare.outputs.nightly_date }}
     strategy:
       fail-fast: false
       matrix:
@@ -180,11 +239,9 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
-
-      - name: Resolve source commit
-        id: source
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Download extracted frontend
         uses: actions/download-artifact@v8
@@ -193,8 +250,6 @@ jobs:
           path: dist/frontend
 
       - name: Build .fpk
-        env:
-          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: bash packaging/fnos/build-native.sh "${{ matrix.platform }}" dist/out dist/frontend
 
       - name: Generate package checksum
@@ -218,22 +273,29 @@ jobs:
 
   build-fnos-docker:
     name: Build fnOS Docker FPK
-    needs: frontend
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      PACKAGE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
+      BACKEND_VERSION: ${{ needs.prepare.outputs.backend_version }}
+      FRONTEND_VERSION: ${{ needs.prepare.outputs.frontend_version }}
+      BACKEND_IMAGE: ${{ needs.prepare.outputs.backend_image }}
+      FRONTEND_IMAGE: ${{ needs.prepare.outputs.frontend_image }}
+      SOURCE_COMMIT: ${{ needs.prepare.outputs.backend_source_commit }}
+      FRONTEND_SOURCE_COMMIT: ${{ needs.prepare.outputs.frontend_source_commit }}
+      NIGHTLY_DATE: ${{ needs.prepare.outputs.nightly_date }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
-      - name: Resolve source commit
-        id: source
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
       - name: Build .fpk
-        env:
-          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
         run: bash packaging/fnos/build-docker.sh dist/out
 
       - name: Generate package checksum
@@ -258,12 +320,16 @@ jobs:
   bundle:
     name: Verify and bundle packages
     needs:
+      - prepare
       - build-debian
       - build-synology
       - build-fnos-native
       - build-fnos-docker
+    if: ${{ needs.prepare.outputs.should_build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
     steps:
       - name: Download package artifacts
         uses: actions/download-artifact@v8
@@ -296,6 +362,22 @@ jobs:
             echo "Expected 7 packages, found ${#artifacts[@]}: ${artifacts[*]:-none}" >&2
             exit 1
           fi
+          expected=(
+            "rustdesk-console_${PACKAGE_VERSION}_amd64.deb"
+            "rustdesk-console_${PACKAGE_VERSION}_arm64.deb"
+            "rustdesk-console-x86_64-${PACKAGE_VERSION}-0001.spk"
+            "rustdesk-console-armv8-${PACKAGE_VERSION}-0001.spk"
+            "rustdesk-console-fnos-native-x86-${PACKAGE_VERSION}.fpk"
+            "rustdesk-console-fnos-native-arm-${PACKAGE_VERSION}.fpk"
+            "rustdesk-console-fnos-docker-${PACKAGE_VERSION}.fpk"
+          )
+          expected_list="$(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)"
+          actual_list="$(printf '%s\n' "${artifacts[@]}" | LC_ALL=C sort)"
+          if [ "$actual_list" != "$expected_list" ]; then
+            echo "Package filenames do not match PACKAGE_VERSION=${PACKAGE_VERSION}" >&2
+            printf 'Expected:\n%s\nActual:\n%s\n' "$expected_list" "$actual_list" >&2
+            exit 1
+          fi
           printf '%s\n' "${artifacts[@]}" | LC_ALL=C sort | while IFS= read -r file; do
             sha256sum "$file"
           done > SHA256SUMS
@@ -311,7 +393,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs:
-      - frontend
+      - prepare
       - build-debian
       - build-synology
       - build-fnos-native
@@ -320,9 +402,8 @@ jobs:
     if: >-
       ${{
         !cancelled() &&
-        github.event_name == 'workflow_dispatch' &&
-        inputs.publish == true &&
-        needs.frontend.result == 'success' &&
+        needs.prepare.result == 'success' &&
+        needs.prepare.outputs.should_build == 'true' &&
         needs.build-debian.result == 'success' &&
         needs.build-synology.result == 'success' &&
         needs.build-fnos-native.result == 'success' &&
@@ -330,41 +411,94 @@ jobs:
         needs.bundle.result == 'success'
       }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PACKAGE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
+      PACKAGE_TAG: ${{ needs.prepare.outputs.package_tag }}
+      TARGET_COMMIT: ${{ github.sha }}
+      REPOSITORY: ${{ github.repository }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Require a matching packages tag
-        run: |
-          set -eu
-          PACKAGE_VERSION="$(head -n 1 packaging/VERSION | tr -d '\r')"
-          if ! printf '%s' "$PACKAGE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-            echo "packaging/VERSION must contain a stable semantic version." >&2
-            exit 1
-          fi
-          if [ "${GITHUB_REF_TYPE}" != "tag" ] || [ "${GITHUB_REF_NAME}" != "packages-${PACKAGE_VERSION}" ]; then
-            echo "Publishing requires the packages-${PACKAGE_VERSION} tag." >&2
-            exit 1
-          fi
-
       - name: Download verified package bundle
         uses: actions/download-artifact@v8
         with:
           name: packages-bundle
           path: dist/release
 
-      - name: Verify consolidated checksums
-        working-directory: dist/release
-        run: sha256sum -c SHA256SUMS
+      - name: Download release metadata
+        uses: actions/download-artifact@v8
+        with:
+          name: release-metadata
+          path: dist/metadata
+
+      - name: Verify consolidated checksums and release metadata
+        run: |
+          set -euo pipefail
+          (cd dist/release && sha256sum -c SHA256SUMS)
+          test -f dist/metadata/packages-release.json
+          test -f dist/metadata/packages-release-notes.md
+          jq -e \
+            --arg version "$PACKAGE_VERSION" \
+            --arg channel "$PACKAGE_CHANNEL" \
+            --arg tag "$PACKAGE_TAG" \
+            '.packageVersion == $version and .channel == $channel and .tag == $tag' \
+            dist/metadata/packages-release.json >/dev/null
+          if ! printf '%s' "$TARGET_COMMIT" | grep -Eq '^[a-f0-9]{40}$'; then
+            echo "TARGET_COMMIT must be a full 40-character commit hash" >&2
+            exit 1
+          fi
+          if [ "$PACKAGE_CHANNEL" = nightly ]; then
+            if [ "$PACKAGE_TAG" != "packages-nightly" ]; then
+              echo "Nightly packages must publish to packages-nightly" >&2
+              exit 1
+            fi
+          elif [ "$PACKAGE_TAG" != "packages-${PACKAGE_VERSION}" ]; then
+            echo "Stable packages must publish to packages-${PACKAGE_VERSION}" >&2
+            exit 1
+          fi
+
+      - name: Create package tag
+        run: |
+          set -euo pipefail
+          if [ "$PACKAGE_CHANNEL" = nightly ]; then
+            if gh api "repos/${REPOSITORY}/releases/tags/${PACKAGE_TAG}" >/dev/null 2>&1; then
+              gh release delete "$PACKAGE_TAG" --repo "$REPOSITORY" --yes
+            fi
+            if gh api "repos/${REPOSITORY}/git/ref/tags/${PACKAGE_TAG}" >/dev/null 2>&1; then
+              gh api --method DELETE "repos/${REPOSITORY}/git/refs/tags/${PACKAGE_TAG}" >/dev/null
+            fi
+          else
+            if gh api "repos/${REPOSITORY}/releases/tags/${PACKAGE_TAG}" >/dev/null 2>&1; then
+              echo "Release ${PACKAGE_TAG} already exists" >&2
+              exit 1
+            fi
+            refs_json="$(gh api "repos/${REPOSITORY}/git/matching-refs/tags/${PACKAGE_TAG}")"
+            if printf '%s' "$refs_json" \
+              | jq -e --arg ref "refs/tags/${PACKAGE_TAG}" 'any(.[]; .ref == $ref)' >/dev/null; then
+              echo "Tag ${PACKAGE_TAG} already exists" >&2
+              exit 1
+            fi
+          fi
+          gh api --method POST "repos/${REPOSITORY}/git/refs" \
+            -f "ref=refs/tags/${PACKAGE_TAG}" \
+            -f "sha=${TARGET_COMMIT}" >/dev/null
 
       - name: Publish artifacts to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
-          files: dist/release/*
+          tag_name: ${{ needs.prepare.outputs.package_tag }}
+          name: ${{ needs.prepare.outputs.release_name }}
+          body_path: dist/metadata/packages-release-notes.md
+          draft: false
+          prerelease: ${{ needs.prepare.outputs.channel == 'nightly' }}
+          make_latest: 'false'
+          files: |
+            dist/release/*.deb
+            dist/release/*.spk
+            dist/release/*.fpk
+            dist/release/SHA256SUMS
+            dist/metadata/packages-release.json
           fail_on_unmatched_files: true

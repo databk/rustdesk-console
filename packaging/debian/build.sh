@@ -37,7 +37,7 @@ SEA_DIR="$WORK/sea"
 bash "$PACKAGING_DIR/scripts/build-sea-runtime.sh" "$SEA_DIR"
 
 require_command python3
-python3 - "$SEA_DIR/build-info.json" "$BACKEND_VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
+python3 - "$SEA_DIR/build-info.json" "$BACKEND_RUNTIME_VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
 import json
 import sys
 
@@ -61,7 +61,7 @@ for key, value in expected.items():
 PY
 
 metadata="$SEA_DIR/release-metadata.json"
-grep -Fq "\"version\":\"$BACKEND_VERSION\"" "$metadata"
+grep -Fq "\"version\":\"$BACKEND_RUNTIME_VERSION\"" "$metadata"
 grep -Fq "\"sourceCommit\":\"$SOURCE_COMMIT\"" "$metadata"
 
 # The SEA runtime is built in node:24-bookworm. Reject native ELF files that

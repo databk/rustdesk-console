@@ -13,66 +13,110 @@ web frontend. They do **not** include `hbbs` or `hbbr`.
 | Debian / iNextOS / Armbian | `amd64`, `arm64` | `rustdesk-console_<version>_<arch>.deb` |
 | Synology DSM 7.2+ | `x86_64`, `armv8` | `rustdesk-console-<arch>-<version>-0001.spk` |
 
-`<version>` is the standalone package version from `packaging/VERSION`, not
-the backend or frontend application version.
+`<version>` is the derived standalone package version
+(`<backend-version>-<frontend-version>` for stable releases and
+`<backend-version>-<frontend-version>.<YYYYMMDD>` for Nightly builds), not an
+application version by itself.
 
 All packages expose the Console on HTTP port `21114`. Open
 `http://<host>:21114/setup` on a fresh installation to create the first
 administrator account. After setup, use `http://<host>:21114/`.
 
-The frontend is never built from source here. It is extracted from the pinned
-official image:
+The frontend is never built from source here. The packaging workflow resolves
+the official frontend image tag (for example
+`databk/rustdesk-console-web:1.10.0` for stable or
+`databk/rustdesk-console-web:nightly` for Nightly) to an immutable manifest
+digest, extracts the static files from that digest-pinned image, and verifies
+`release-metadata.json` against the expected frontend version and source
+commit. Local builds must supply explicit digest-pinned image references.
 
-```text
-databk/rustdesk-console-web:1.10.0@sha256:3fa15724984f3dd6dae44cdb4f2a2c7b0e05baf23d06c2b8113d75057488352b
-```
-
-The fnOS Docker package pulls this frontend image and the pinned official
-backend image when the application starts:
-
-```text
-databk/rustdesk-console:1.15.0@sha256:1470c0b11bb90a373c5e275296911d2054ea73f6ff3d69d922ceeca158af28e2
-```
-
-No local backend or frontend image build is performed for that package, and
-no `hbbs`/`hbbr` services are included.
+The fnOS Docker package pulls the digest-pinned official frontend image and
+the digest-pinned official backend image when the application starts. The
+workflow injects the resolved references into the Compose template for each
+release. No local backend or frontend image build is performed for that
+package, and no `hbbs`/`hbbr` services are included.
 
 ## Versioning
 
-Standalone packages use an independent stable semantic version stored in
-`packaging/VERSION` (currently `1.0.0`), with no prefix. Package filenames and
-package metadata (Debian `Version`, Synology `INFO`, fnOS `manifest`) use this
-package version. The runtime still reports the pinned backend version
-(`BACKEND_VERSION`, currently `1.15.0`); the frontend version is pinned
-separately (`FRONTEND_VERSION`, currently `1.10.0`). When either component
-changes, update its version and image digest in `packaging/scripts/common.sh`
-and the Compose template if needed, then increment `packaging/VERSION` for the
-new package release.
+Standalone package versions are derived automatically from the backend and
+frontend versions; there is no separate version file to bump.
 
-Package releases use Git tags of the form `packages-<package-version>` (for
-example `packages-1.0.0`), also without a `v` prefix. The `packages-` namespace
-is required so the tag is not treated as a stable Console application release
-by the updater catalog. Package releases are independent of the backend and
-frontend release tag series and do not require an `update-manifest.json`.
+- Stable: `PACKAGE_VERSION` is `<backend-version>-<frontend-version>` (for
+  example `1.15.0-1.10.0`) using the `backend_version` and `frontend_version`
+  workflow inputs. The workflow verifies that both official stable GitHub
+  Releases and their tags exist, builds the backend source from the backend
+  release tag commit, and requires the frontend image metadata to match the
+  frontend release tag commit.
+- Nightly: `PACKAGE_VERSION` is
+  `<backend-base-version>-<frontend-base-version>.<YYYYMMDD>` (for example
+  `1.15.0-1.10.0.20261227`). The backend base version comes from `package.json`
+  on `main`; the frontend base version comes from the official frontend
+  `nightly` image's `release-metadata.json`. Native backend packages are built
+  from `main` HEAD with runtime version
+  `<backend-base-version>-nightly.<YYYYMMDD>`, and the fnOS Docker package
+  pins the `nightly` backend and frontend images at the digests resolved when
+  preparation starts.
+
+Package filenames and package metadata (Debian `Version`, Synology `INFO`,
+fnOS `manifest`) use `PACKAGE_VERSION`. Runtime backend metadata (`package.json`,
+`build-info.json`, and `release-metadata.json`) uses the runtime backend
+version: the selected backend version for stable packages and
+`<backend-base-version>-nightly.<YYYYMMDD>` for Nightly. Every
+`PACKAGE_VERSION` segment is numeric, separated by `.`, `-`, or `_`, and within
+Synology's `0`-`2147483647` limit, so the derived version is valid for Debian,
+Synology, and fnOS.
+
+Package tags use the `packages-` namespace so they are not treated as stable
+Console application releases by the updater catalog:
+
+- Stable releases use immutable tags
+  `packages-<backend-version>-<frontend-version>` (for example
+  `packages-1.15.0-1.10.0`).
+- Nightly releases use a moving `packages-nightly` tag and a prerelease that
+  is replaced in place only after a successful build.
+
+Package releases are independent of the backend and frontend release tag
+series and never include an `update-manifest.json`.
 
 ## CI workflow
 
-`.github/workflows/packages.yml` is triggered manually or by `packages-*` tag
-pushes.
+`.github/workflows/packages.yml` has no `push` trigger. It runs on:
 
-- By default it builds and uploads artifacts plus SHA-256 checksums only.
-- Publishing to a GitHub Release requires `workflow_dispatch` with
-  `publish` enabled **and** running the workflow from a tag matching
-  `packages-<package-version>` from `packaging/VERSION` (no `v` prefix).
-- The publish job only runs when every selected package job and the bundle job
-  succeed. It verifies the consolidated `SHA256SUMS` before uploading files.
-- All matrices use separate x86_64 and arm64 runners where the package contains
-  architecture-specific native modules or executables.
+- `workflow_dispatch` with `channel: stable` (requires `backend_version` and
+  `frontend_version`) or `channel: nightly` (optional `force`), and
+- a daily schedule at 18:00 UTC (02:00 CST), after the official backend and
+  frontend Nightly workflows, using the Nightly channel.
 
-The workflow pins the official backend/frontend image digests, the Node build
-images, and fnpack 1.3.4 with verified SHA-256 hashes. `packaging/scripts/common.sh`
-is the single source of truth for these pins. Keep the Compose template image
-references in sync with that file.
+The workflow must run from `refs/heads/main`. Its `prepare` job validates the
+inputs and resolved Docker Hub image digests, verifies the official
+Releases/tags for stable requests, extracts and validates the frontend image,
+derives `PACKAGE_VERSION` and the tag, and checks for existing stable
+tags/releases. For Nightly it validates the frontend image metadata against
+the frontend repository, compares the previous `packages-nightly` release
+metadata, verifies its tag and assets are complete, and skips the build jobs
+when the backend commit and backend/frontend image digests are unchanged,
+unless `force` is enabled. All build jobs receive the prepared versions,
+commits, and pinned images; native backend builds export source from the
+selected backend commit instead of the packaging checkout's working tree.
+
+The `bundle` job verifies all seven per-package checksums, requires the exact
+seven package filenames for `PACKAGE_VERSION`, and creates `SHA256SUMS`. Only
+after every build and bundle step succeeds does `publish` create the tag and
+GitHub Release. Stable publishing fails if its tag or Release already exists;
+Nightly replaces `packages-nightly` and its prerelease only after verification.
+The release uploads the seven packages, `SHA256SUMS`, and
+`packages-release.json` metadata (component versions, source commits, image
+digests, and workflow run). `make_latest` is disabled so package releases do
+not replace application releases as GitHub's latest.
+
+All matrices use separate x86_64 and arm64 runners where the package contains
+architecture-specific native modules or executables.
+
+The workflow pins the Node build images and fnpack 1.3.4 with verified SHA-256
+hashes in `packaging/scripts/common.sh`. Official backend/frontend image tags
+are resolved by the workflow at preparation time and passed to the build jobs
+as digest-pinned references; the Compose template uses placeholders that are
+replaced during fnOS Docker packaging.
 
 fnpack produces unsigned packages with `fnpack build --nosign`. The resulting
 `.fpk` files are suitable for local/manual installation and testing only. They
@@ -83,10 +127,12 @@ fnOS developer certificate.
 
 The build scripts are intended for Linux CI runners with:
 
-- `bash`, `curl`, `tar`, `gzip`, `sha256sum`, `python3`
+- `bash`, `curl`, `git`, `tar`, `gzip`, `sha256sum`, `python3`
 - Docker
 - `dpkg-deb` and `readelf` (or `objdump`) for Debian packages
 - a build host matching the target architecture for arm packages
+
+The workflow's `prepare` and `publish` jobs also use `gh` and `jq`.
 
 The Packaged Node runtimes are built in `node:24-bookworm` for Debian and
 fnOS Native (SEA), and in `node:26-bookworm` for Synology (normal Node
@@ -95,12 +141,40 @@ ELF file requires a glibc symbol newer than 2.36.
 
 ### Manual build commands
 
-Set `SOURCE_COMMIT` if you are building from a tree where `git rev-parse HEAD`
-is not the intended source revision.
+Package builds read their context from environment variables.
+`PACKAGE_VERSION`, `PACKAGE_TAG`, and `BACKEND_RUNTIME_VERSION` are derived
+from `PACKAGE_CHANNEL`, the component versions, and (for Nightly)
+`NIGHTLY_DATE`. `SOURCE_COMMIT` selects the backend commit to build; packaging
+scripts and templates still come from the current checkout. The build scripts
+export that commit with `git archive`, so the commit and tags must be present
+locally (for example after `git fetch --tags`).
+
+Stable example:
 
 ```bash
-export SOURCE_COMMIT="$(git rev-parse HEAD)"
+export PACKAGE_CHANNEL=stable
+export BACKEND_VERSION=1.15.0
+export FRONTEND_VERSION=1.10.0
+export BACKEND_IMAGE="databk/rustdesk-console:${BACKEND_VERSION}@sha256:<digest>"
+export FRONTEND_IMAGE="databk/rustdesk-console-web:${FRONTEND_VERSION}@sha256:<digest>"
+export SOURCE_COMMIT="$(git rev-parse "${BACKEND_VERSION}^{commit}")"
+```
 
+Nightly example:
+
+```bash
+export PACKAGE_CHANNEL=nightly
+export NIGHTLY_DATE="$(date -u +%Y%m%d)"
+export BACKEND_VERSION=1.15.0   # package.json version on main
+export FRONTEND_VERSION=1.10.0  # frontend image release-metadata.json version
+export BACKEND_IMAGE="databk/rustdesk-console:nightly@sha256:<digest>"
+export FRONTEND_IMAGE="databk/rustdesk-console-web:nightly@sha256:<digest>"
+export SOURCE_COMMIT="$(git rev-parse HEAD)"
+```
+
+Then run:
+
+```bash
 # Extract the official frontend once.
 bash packaging/scripts/extract-frontend.sh dist/frontend
 
@@ -138,7 +212,7 @@ empty. The systemd unit runs `rustdesk-console migrate` as `ExecStartPre`
 before the backend starts. Configuration edits are preserved across upgrades.
 
 ```bash
-sudo apt install ./rustdesk-console_1.0.0_amd64.deb
+sudo apt install ./rustdesk-console_1.15.0-1.10.0_amd64.deb
 sudo systemctl status rustdesk-console
 sudo systemctl restart rustdesk-console
 ```
@@ -196,8 +270,9 @@ shutdown. The package has no Node.js or curl/wget runtime dependency.
 - Compose project: `rustdesk-console`, declared through
   `config/resource` at `app/docker/docker-compose.yaml`
 - Containers: `rustdesk-console-fnos` and `rustdesk-console-web-fnos`
-- Images: pinned official backend and frontend images listed above, pulled at
-  runtime; no local image build and no bundled `hbbs`/`hbbr`
+- Images: official backend and frontend images pinned by digest in
+  `app/docker/docker-compose.yaml` for the release, pulled at runtime; no local
+  image build and no bundled `hbbs`/`hbbr`
 - Port: `${TRIM_SERVICE_PORT}:80` on the web container; backend listens on
   `3000` internally
 - Configuration: `${TRIM_PKGETC}/backend.env` (generated with a random
@@ -248,11 +323,13 @@ filled in without overwriting user values.
 
 ## Verification and checksums
 
-Every pushed package job uploads its package together with a per-file
-`.sha256` checksum. The bundle job verifies those checksums, removes the
-per-file checksum files, requires all seven packages, and creates a single
-`SHA256SUMS` file. The `packages-bundle` artifact contains the seven packages
-and `SHA256SUMS`.
+Every package build job uploads its package together with a per-file `.sha256`
+checksum. The bundle job verifies those checksums, removes the per-file
+checksum files, requires the exact seven expected package filenames for
+`PACKAGE_VERSION`, and creates a single `SHA256SUMS` file. The `packages-bundle`
+artifact contains the seven packages and `SHA256SUMS`; publishing also uploads
+`packages-release.json` and uses generated release notes containing component
+commits and image digests.
 
 ```bash
 sha256sum -c SHA256SUMS

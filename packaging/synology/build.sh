@@ -38,8 +38,6 @@ if [ "$host_match" != true ]; then
   exit 1
 fi
 
-require_backend_source_version
-
 WORK="$(mktemp -d)"
 cleanup() {
   rm -rf "$WORK"
@@ -52,6 +50,9 @@ if [ -z "$FRONTEND_DIR" ]; then
 fi
 validate_frontend_dir "$FRONTEND_DIR"
 
+SRC="$WORK/src"
+export_backend_source "$SRC"
+
 RUNTIME_OUT="$WORK/runtime-out"
 mkdir -p "$RUNTIME_OUT"
 
@@ -59,10 +60,10 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp/console-build-home \
   -e npm_config_cache=/tmp/console-npm-cache \
-  -e APP_VERSION="$BACKEND_VERSION" \
+  -e APP_VERSION="$BACKEND_RUNTIME_VERSION" \
   -e SOURCE_COMMIT="$SOURCE_COMMIT" \
   -e TARGET_NODE_ARCH="$NODE_ARCH" \
-  -v "$REPO_ROOT:/src:ro" \
+  -v "$SRC:/src:ro" \
   -v "$RUNTIME_OUT:/out" \
   "$SYNOLOGY_NODE_BUILD_IMAGE" \
   bash -eu -o pipefail -c '
@@ -91,10 +92,16 @@ docker run --rm \
     cp -a dist /out/runtime/dist
     cp network/tcp-observation.js /out/runtime/network/tcp-observation.js
     cp -a node_modules /out/runtime/node_modules
+    if [ "$(node -p "require(\"./package.json\").version")" != "$APP_VERSION" ]; then
+      node -e "const fs=require(\"fs\");const p=JSON.parse(fs.readFileSync(\"package.json\",\"utf8\"));p.version=process.env.APP_VERSION;fs.writeFileSync(\"package.json\",JSON.stringify(p,null,2)+\"\\n\");"
+    fi
     cp package.json /out/runtime/package.json
     printf "{\"version\":\"%s\",\"sourceCommit\":\"%s\"}\n" \
       "$APP_VERSION" "$SOURCE_COMMIT" > /out/runtime/release-metadata.json
   '
+
+grep -Fq "\"version\":\"$BACKEND_RUNTIME_VERSION\"" "$RUNTIME_OUT/runtime/release-metadata.json"
+grep -Fq "\"sourceCommit\":\"$SOURCE_COMMIT\"" "$RUNTIME_OUT/runtime/release-metadata.json"
 
 TARGET="$WORK/target"
 mkdir -p \
