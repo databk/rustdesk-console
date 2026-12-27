@@ -39,7 +39,26 @@ JWT_SECRET=
 EOF
 fi
 
-if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE"; then
+has_effective_jwt_secret() {
+  jwt_line="$(grep '^JWT_SECRET=' "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  [ -n "$jwt_line" ] || return 1
+  jwt_value="${jwt_line#JWT_SECRET=}"
+  jwt_value="$(printf '%s' "$jwt_value" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$jwt_value" in
+    \"*\")
+      jwt_value=${jwt_value#\"}
+      jwt_value=${jwt_value%\"}
+      ;;
+    \'*\')
+      jwt_value=${jwt_value#\'}
+      jwt_value=${jwt_value%\'}
+      ;;
+  esac
+  jwt_value="$(printf '%s' "$jwt_value" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$jwt_value" ]
+}
+
+if ! has_effective_jwt_secret; then
   secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
   case "$secret" in
     *[!a-f0-9]*|'') echo "Failed to generate JWT_SECRET" >&2; exit 1 ;;
@@ -61,7 +80,7 @@ fi
 chown root:root "$ENV_FILE"
 chmod 0600 "$ENV_FILE"
 
-if [ "${1:-}" = configure ] && [ -d /run/systemd/system ]; then
+if { [ "${1:-}" = configure ] || [ "${1:-}" = abort-upgrade ]; } && [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
   if ! systemctl restart "$SERVICE_NAME" >/dev/null 2>&1; then

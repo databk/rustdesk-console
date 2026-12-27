@@ -48,6 +48,25 @@ ensure_dirs() {
   return 0
 }
 
+has_effective_jwt_secret() {
+  jwt_line="$(grep '^JWT_SECRET=' "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  [ -n "$jwt_line" ] || return 1
+  jwt_value="${jwt_line#JWT_SECRET=}"
+  jwt_value="$(printf '%s' "$jwt_value" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$jwt_value" in
+    \"*\")
+      jwt_value=${jwt_value#\"}
+      jwt_value=${jwt_value%\"}
+      ;;
+    \'*\')
+      jwt_value=${jwt_value#\'}
+      jwt_value=${jwt_value%\'}
+      ;;
+  esac
+  jwt_value="$(printf '%s' "$jwt_value" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$jwt_value" ]
+}
+
 generate_jwt_secret() {
   secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" || return 1
   case "$secret" in
@@ -105,7 +124,7 @@ ensure_env() {
   ensure_env_key PORT "${SYNOPKG_PKGPORT:-21114}" || return 1
   ensure_env_key HOST 0.0.0.0 || return 1
 
-  if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE" 2>/dev/null; then
+  if ! has_effective_jwt_secret; then
     secret="$(generate_jwt_secret)" || return 1
     tmp="${ENV_FILE}.tmp.$$"
     {
@@ -272,11 +291,11 @@ stop_service() {
     done
   fi
 
-  rm -f "$PID_FILE" 2>/dev/null || true
   if kill -0 "$pid" 2>/dev/null; then
     fail_message "Failed to stop RustDesk Console (PID $pid)."
     return 1
   fi
+  rm -f "$PID_FILE" 2>/dev/null || true
   log_msg "RustDesk Console stopped."
   return 0
 }

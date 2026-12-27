@@ -73,7 +73,8 @@ function normalizeRequestPath(requestPath: string): string | null {
 }
 
 function isApiNamespace(normalizedPath: string): boolean {
-  return normalizedPath === '/api' || normalizedPath.startsWith('/api/');
+  const lowerPath = normalizedPath.toLowerCase();
+  return lowerPath === '/api' || lowerPath.startsWith('/api/');
 }
 
 /**

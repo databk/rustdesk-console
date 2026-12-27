@@ -72,7 +72,11 @@ describe('static frontend helpers', () => {
       ['HEAD', '/setup', true],
       ['GET', '/api', false],
       ['GET', '/api/unknown', false],
+      ['GET', '/API', false],
+      ['GET', '/API/unknown', false],
+      ['GET', '/Api/unknown', false],
       ['GET', '/%61pi/unknown', false],
+      ['GET', '/%41PI/unknown', false],
       ['GET', '/%2fapi', false],
       ['GET', '//api/unknown', false],
       ['GET', '/devices/../api/unknown', false],
@@ -134,13 +138,13 @@ describe('createStaticFrontendMiddleware', () => {
     );
 
     app = express();
+    app.use(createStaticFrontendMiddleware(publicDir));
     app.get('/api/health', (_request, response) => {
       response.json({ ok: true });
     });
     app.post('/api/echo', (_request, response) => {
       response.json({ echoed: true });
     });
-    app.use(createStaticFrontendMiddleware(publicDir));
     app.use((request, response) => {
       response.status(404).json({ notFound: request.path });
     });
@@ -226,6 +230,23 @@ describe('createStaticFrontendMiddleware', () => {
       '/%61pi%5Cstatic.js',
       '/devices/../api/static.js',
       '/assets/../api/static.js',
+    ]) {
+      const response = await request(app).get(url).expect(404);
+      expect(response.body).not.toHaveProperty('ok');
+      expect(response.text).not.toContain('<html>index</html>');
+    }
+  });
+
+  it('passes mixed-case API namespace paths through to backend routes', async () => {
+    for (const url of ['/API/health', '/Api/health']) {
+      await request(app).get(url).expect(200, { ok: true });
+    }
+    await request(app).post('/API/echo').expect(200, { echoed: true });
+    for (const url of [
+      '/API/unknown',
+      '/Api',
+      '/API/static.js',
+      '/%41PI/static.js',
     ]) {
       const response = await request(app).get(url).expect(404);
       expect(response.body).not.toHaveProperty('ok');

@@ -5,6 +5,31 @@ set -euo pipefail
 
 DEST="${1:?usage: build-sea-runtime.sh <destination>}"
 require_command docker
+require_command tar
+
+WORK="$(mktemp -d)"
+cleanup() {
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Build in an isolated copy because `nest build` deletes the checkout's dist/
+# directory, which also holds packaged frontend inputs and package outputs.
+SRC="$WORK/src"
+mkdir -p "$SRC"
+(
+  cd "$REPO_ROOT"
+  tar \
+    --exclude='./.git' \
+    --exclude='./node_modules' \
+    --exclude='./dist' \
+    --exclude='./dist-sea' \
+    --exclude='./build' \
+    --exclude='./coverage' \
+    --exclude='./.env' \
+    --exclude='./.env.*' \
+    -cf - . | tar -xf - -C "$SRC"
+)
 
 docker run --rm \
   --user "$(id -u):$(id -g)" \
@@ -12,14 +37,14 @@ docker run --rm \
   -e npm_config_cache=/tmp/console-npm-cache \
   -e APP_VERSION="$VERSION" \
   -e SOURCE_COMMIT="$SOURCE_COMMIT" \
-  -v "$REPO_ROOT:/workspace" \
+  -v "$SRC:/workspace" \
   -w /workspace \
   "$NODE_BUILD_IMAGE" \
   sh -c 'mkdir -p "$HOME" "$npm_config_cache" && npm ci && node --test scripts/*.test.mjs && npm run build:sea'
 
 rm -rf "$DEST"
 mkdir -p "$DEST"
-cp -a "$REPO_ROOT/dist-sea/." "$DEST/"
+cp -a "$SRC/dist-sea/." "$DEST/"
 rm -rf "$DEST/deployment"
 
 test -x "$DEST/rustdesk-console"

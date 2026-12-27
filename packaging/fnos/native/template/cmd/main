@@ -25,6 +25,25 @@ fail() {
   log_msg "$1"
 }
 
+has_effective_jwt_secret() {
+  jwt_line="$(grep '^JWT_SECRET=' "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  [ -n "$jwt_line" ] || return 1
+  jwt_value="${jwt_line#JWT_SECRET=}"
+  jwt_value="$(printf '%s' "$jwt_value" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$jwt_value" in
+    \"*\")
+      jwt_value=${jwt_value#\"}
+      jwt_value=${jwt_value%\"}
+      ;;
+    \'*\')
+      jwt_value=${jwt_value#\'}
+      jwt_value=${jwt_value%\'}
+      ;;
+  esac
+  jwt_value="$(printf '%s' "$jwt_value" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$jwt_value" ]
+}
+
 ensure_config() {
   umask 077
   mkdir -p "$ENV_DIR" "$VAR_DIR" 2>/dev/null || return 1
@@ -39,7 +58,7 @@ ensure_config() {
     } > "$ENV_FILE" || return 1
   fi
 
-  if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE"; then
+  if ! has_effective_jwt_secret; then
     secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" || return 1
     case "$secret" in
       *[!a-f0-9]*|'') return 1 ;;
@@ -182,6 +201,10 @@ stop_app() {
       sleep 1
       count=$((count + 1))
     done
+  fi
+  if kill -0 "$pid" 2>/dev/null; then
+    fail "Failed to stop RustDesk Console (PID $pid)."
+    return 1
   fi
   rm -f "$PID_FILE" 2>/dev/null || true
   return 0

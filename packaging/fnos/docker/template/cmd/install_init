@@ -29,7 +29,26 @@ if [ ! -f "$ENV_FILE" ]; then
   } > "$ENV_FILE" || fail "Failed to create $ENV_FILE."
 fi
 
-if ! grep -Eq '^JWT_SECRET=[^[:space:]]' "$ENV_FILE"; then
+has_effective_jwt_secret() {
+  jwt_line="$(grep '^JWT_SECRET=' "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  [ -n "$jwt_line" ] || return 1
+  jwt_value="${jwt_line#JWT_SECRET=}"
+  jwt_value="$(printf '%s' "$jwt_value" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  case "$jwt_value" in
+    \"*\")
+      jwt_value=${jwt_value#\"}
+      jwt_value=${jwt_value%\"}
+      ;;
+    \'*\')
+      jwt_value=${jwt_value#\'}
+      jwt_value=${jwt_value%\'}
+      ;;
+  esac
+  jwt_value="$(printf '%s' "$jwt_value" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+  [ -n "$jwt_value" ]
+}
+
+if ! has_effective_jwt_secret; then
   secret="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" || fail "Failed to generate JWT_SECRET."
   case "$secret" in
     *[!a-f0-9]*|'') fail "Generated JWT_SECRET has an unexpected format." ;;

@@ -111,9 +111,9 @@ bash packaging/fnos/build-docker.sh dist/out
 
 The package depends on `libc6 (>= 2.36)`, `libstdc++6`, `libatomic1`, and
 `ca-certificates`. The post-install script creates the service user and data
-directory and generates a random `JWT_SECRET` in `backend.env` when absent.
-The systemd unit runs `rustdesk-console migrate` as `ExecStartPre` before the
-backend starts. Configuration edits are preserved across upgrades.
+directory and generates a random `JWT_SECRET` in `backend.env` when absent or
+empty. The systemd unit runs `rustdesk-console migrate` as `ExecStartPre`
+before the backend starts. Configuration edits are preserved across upgrades.
 
 ```bash
 sudo apt install ./rustdesk-console_1.15.0_amd64.deb
@@ -191,8 +191,9 @@ start.
 ## Static frontend hosting and configuration
 
 The backend only serves the SPA when `PUBLIC_DIR` is explicitly set. `/api`
-requests (including encoded path variants) always pass through to the existing
-NestJS handlers and are never served from static files or the SPA fallback.
+requests (including encoded, backslash, dot-segment and mixed-case variants)
+always pass through to the existing NestJS handlers and are never served from
+static files or the SPA fallback.
 The WebSocket endpoint `/api/web-client/socket` therefore continues to use the
 existing backend gateway; no additional proxy is needed for same-origin
 packages.
@@ -217,9 +218,9 @@ Environment files and credentials are package-local and mode-restricted:
 - fnOS Native: `${TRIM_PKGETC}/backend.env`
 - fnOS Docker: `${TRIM_PKGETC}/backend.env`
 
-A random 64-hex-character `JWT_SECRET` is generated on first install when it
-is missing. Keep these files private; changing the secret invalidates existing
-sessions. On upgrades, existing configuration files are preserved and missing
+A random 64-hex-character `JWT_SECRET` is generated when it is missing or its
+effective value is empty (for example, quoted-empty in an environment file).
+Keep these files private; changing the secret invalidates existing sessions. On upgrades, existing configuration files are preserved and missing
 keys are filled in without overwriting user values.
 
 ## Verification and checksums
