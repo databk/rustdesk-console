@@ -1,5 +1,5 @@
 appname=rustdesk-console
-version="@VERSION@"
+version="@FNOS_VERSION@"
 display_name="RustDesk Console"
 desc="Self-hosted RustDesk Console: remote desktop management, device groups, audit logs and web access."
 source=thirdparty

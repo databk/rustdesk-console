@@ -39,7 +39,7 @@ mkdir -p "$PKG_DIR"
 cp -a "$PACKAGING_DIR/fnos/docker/template/." "$PKG_DIR/"
 
 sed \
-  -e "s/@VERSION@/$PACKAGE_VERSION/g" \
+  -e "s/@FNOS_VERSION@/$FNOS_VERSION/g" \
   "$PACKAGING_DIR/fnos/docker/template/manifest" > "$PKG_DIR/manifest"
 sed \
   -e "s|@BACKEND_IMAGE@|$BACKEND_IMAGE|g" \

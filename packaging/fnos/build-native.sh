@@ -87,7 +87,7 @@ mkdir -p "$PKG_DIR"
 cp -a "$PACKAGING_DIR/fnos/native/template/." "$PKG_DIR/"
 
 sed \
-  -e "s/@VERSION@/$PACKAGE_VERSION/g" \
+  -e "s/@FNOS_VERSION@/$FNOS_VERSION/g" \
   -e "s/@PLATFORM@/$FNOS_PLATFORM/g" \
   "$PACKAGING_DIR/fnos/native/template/manifest" > "$PKG_DIR/manifest"
 
