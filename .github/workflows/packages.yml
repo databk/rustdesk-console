@@ -461,6 +461,7 @@ jobs:
           fi
 
       - name: Create package tag
+        id: create-package-tag
         run: |
           set -euo pipefail
           if [ "$PACKAGE_CHANNEL" = nightly ]; then
@@ -485,6 +486,7 @@ jobs:
           gh api --method POST "repos/${REPOSITORY}/git/refs" \
             -f "ref=refs/tags/${PACKAGE_TAG}" \
             -f "sha=${TARGET_COMMIT}" >/dev/null
+          echo "created=true" >> "$GITHUB_OUTPUT"
 
       - name: Publish artifacts to GitHub Release
         uses: softprops/action-gh-release@v3
@@ -502,3 +504,19 @@ jobs:
             dist/release/SHA256SUMS
             dist/metadata/packages-release.json
           fail_on_unmatched_files: true
+
+      - name: Remove unpublished stable tag after failure
+        if: >-
+          ${{
+            (failure() || cancelled()) &&
+            needs.prepare.outputs.channel == 'stable' &&
+            steps.create-package-tag.outputs.created == 'true'
+          }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${REPOSITORY}/releases/tags/${PACKAGE_TAG}" >/dev/null 2>&1; then
+            gh release delete "$PACKAGE_TAG" --repo "$REPOSITORY" --yes
+          fi
+          if gh api "repos/${REPOSITORY}/git/ref/tags/${PACKAGE_TAG}" >/dev/null 2>&1; then
+            gh api --method DELETE "repos/${REPOSITORY}/git/refs/tags/${PACKAGE_TAG}" >/dev/null
+          fi

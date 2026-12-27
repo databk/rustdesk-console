@@ -22,13 +22,16 @@ All packages expose the Console on HTTP port `21114`. Open
 `http://<host>:21114/setup` on a fresh installation to create the first
 administrator account. After setup, use `http://<host>:21114/`.
 
-The frontend is never built from source here. The packaging workflow resolves
-the official frontend image tag (for example
-`databk/rustdesk-console-web:1.10.0` for stable or
-`databk/rustdesk-console-web:nightly` for Nightly) to an immutable manifest
-digest, extracts the static files from that digest-pinned image, and verifies
-`release-metadata.json` against the expected frontend version and source
-commit. Local builds must supply explicit digest-pinned image references.
+The frontend is never built from source here. The packaging workflow downloads
+the official frontend GitHub Release archive (`rustdesk-console-web-1.10.0.tar.gz`
+for stable or `rustdesk-console-web-nightly.tar.gz` for Nightly), verifies its
+GitHub asset SHA-256 digest, and requires `release-metadata.json` to match the
+expected frontend version and source commit. For fnOS Docker, the workflow also
+resolves the official backend and frontend image tags to immutable manifest
+digests and verifies their OCI revisions match the expected component commits.
+Local builds must supply explicit digest-pinned image references and extract
+the frontend with `extract-frontend.sh`; the frontend image ships the same
+`dist/` assets as the Release archive.
 
 The fnOS Docker package pulls the digest-pinned official frontend image and
 the digest-pinned official backend image when the application starts. The
@@ -45,17 +48,18 @@ frontend versions; there is no separate version file to bump.
   example `1.15.0-1.10.0`) using the `backend_version` and `frontend_version`
   workflow inputs. The workflow verifies that both official stable GitHub
   Releases and their tags exist, builds the backend source from the backend
-  release tag commit, and requires the frontend image metadata to match the
-  frontend release tag commit.
+  release tag commit, validates the frontend Release archive against its tag
+  commit, and verifies both Docker image revisions match those commits.
 - Nightly: `PACKAGE_VERSION` is
   `<backend-base-version>-<frontend-base-version>.<YYYYMMDD>` (for example
   `1.15.0-1.10.0.20261227`). The backend base version comes from `package.json`
-  on `main`; the frontend base version comes from the official frontend
-  `nightly` image's `release-metadata.json`. Native backend packages are built
-  from `main` HEAD with runtime version
-  `<backend-base-version>-nightly.<YYYYMMDD>`, and the fnOS Docker package
-  pins the `nightly` backend and frontend images at the digests resolved when
-  preparation starts.
+  at the backend `nightly` tag commit, and native backend packages are built
+  from that commit with runtime version
+  `<backend-base-version>-nightly.<YYYYMMDD>`. The frontend base version comes
+  from the frontend `nightly` Release archive's `release-metadata.json`. The
+  fnOS Docker package pins the `nightly` backend and frontend images at the
+  digests resolved when preparation starts, after verifying both image
+  revisions match their repositories' `nightly` tag commits.
 
 Package filenames and package metadata (Debian `Version`, Synology `INFO`,
 fnOS `manifest`) use `PACKAGE_VERSION`. Runtime backend metadata (`package.json`,
@@ -88,13 +92,14 @@ series and never include an `update-manifest.json`.
   frontend Nightly workflows, using the Nightly channel.
 
 The workflow must run from `refs/heads/main`. Its `prepare` job validates the
-inputs and resolved Docker Hub image digests, verifies the official
-Releases/tags for stable requests, extracts and validates the frontend image,
-derives `PACKAGE_VERSION` and the tag, and checks for existing stable
-tags/releases. For Nightly it validates the frontend image metadata against
-the frontend repository, compares the previous `packages-nightly` release
-metadata, verifies its tag and assets are complete, and skips the build jobs
-when the backend commit and backend/frontend image digests are unchanged,
+inputs, resolves and verifies Docker Hub image digests and OCI revisions,
+verifies official Releases/tags for stable requests, downloads and validates
+the frontend Release archive, derives `PACKAGE_VERSION` and the tag, and
+checks for existing stable tags/releases. For Nightly it resolves the backend
+and frontend `nightly` tag commits, validates the frontend Release archive
+against the frontend tag commit, compares the previous `packages-nightly`
+release metadata, verifies its tag and assets are complete, and skips the build
+jobs when the backend commit and backend/frontend image digests are unchanged,
 unless `force` is enabled. All build jobs receive the prepared versions,
 commits, and pinned images; native backend builds export source from the
 selected backend commit instead of the packaging checkout's working tree.
@@ -103,11 +108,14 @@ The `bundle` job verifies all seven per-package checksums, requires the exact
 seven package filenames for `PACKAGE_VERSION`, and creates `SHA256SUMS`. Only
 after every build and bundle step succeeds does `publish` create the tag and
 GitHub Release. Stable publishing fails if its tag or Release already exists;
-Nightly replaces `packages-nightly` and its prerelease only after verification.
+if stable publication fails after creating its tag, the publish job removes the
+unpublished tag/Release so the same version can be retried. Nightly replaces
+`packages-nightly` and its prerelease only after verification.
 The release uploads the seven packages, `SHA256SUMS`, and
 `packages-release.json` metadata (component versions, source commits, image
-digests, and workflow run). `make_latest` is disabled so package releases do
-not replace application releases as GitHub's latest.
+digests and verified image source commits, and workflow run). `make_latest`
+is disabled so package releases do not replace application releases as
+GitHub's latest.
 
 All matrices use separate x86_64 and arm64 runners where the package contains
 architecture-specific native modules or executables.
@@ -165,17 +173,17 @@ Nightly example:
 ```bash
 export PACKAGE_CHANNEL=nightly
 export NIGHTLY_DATE="$(date -u +%Y%m%d)"
-export BACKEND_VERSION=1.15.0   # package.json version on main
-export FRONTEND_VERSION=1.10.0  # frontend image release-metadata.json version
+export BACKEND_VERSION=1.15.0   # package.json version at the selected nightly commit
+export FRONTEND_VERSION=1.10.0  # frontend release-metadata.json version
 export BACKEND_IMAGE="databk/rustdesk-console:nightly@sha256:<digest>"
 export FRONTEND_IMAGE="databk/rustdesk-console-web:nightly@sha256:<digest>"
-export SOURCE_COMMIT="$(git rev-parse HEAD)"
+export SOURCE_COMMIT="$(git rev-parse nightly^{commit})"
 ```
 
 Then run:
 
 ```bash
-# Extract the official frontend once.
+# Extract the official frontend once from its digest-pinned image.
 bash packaging/scripts/extract-frontend.sh dist/frontend
 
 # Debian
@@ -329,7 +337,7 @@ checksum files, requires the exact seven expected package filenames for
 `PACKAGE_VERSION`, and creates a single `SHA256SUMS` file. The `packages-bundle`
 artifact contains the seven packages and `SHA256SUMS`; publishing also uploads
 `packages-release.json` and uses generated release notes containing component
-commits and image digests.
+commits, verified image source commits, and image digests.
 
 ```bash
 sha256sum -c SHA256SUMS

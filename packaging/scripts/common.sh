@@ -190,13 +190,14 @@ validate_frontend_dir() {
   local dir="$1"
   local name
   for name in index.html system-update-health.json release-metadata.json; do
-    if [ ! -f "$dir/$name" ]; then
-      echo "Frontend extraction is missing $dir/$name" >&2
+    if [ ! -s "$dir/$name" ]; then
+      echo "Frontend files are missing or empty: $dir/$name" >&2
       exit 1
     fi
   done
-  if [ ! -d "$dir/assets" ]; then
-    echo "Frontend extraction is missing $dir/assets" >&2
+  if ! find "$dir" -maxdepth 2 -type f \( -name '*.js' -o -name '*.css' \) -print -quit \
+    | grep -q .; then
+    echo "Frontend files are missing JavaScript/CSS assets in $dir" >&2
     exit 1
   fi
   require_command python3

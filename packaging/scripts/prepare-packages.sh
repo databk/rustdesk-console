@@ -37,7 +37,7 @@ validate_commit() {
   fi
 }
 
-for command in curl docker gh git jq; do
+for command in curl gh git jq sha256sum tar; do
   require_command "$command"
 done
 
@@ -59,11 +59,7 @@ esac
 FORCE_NIGHTLY="${FORCE_NIGHTLY:-false}"
 
 WORK="$(mktemp -d)"
-CONTAINER_ID=""
 cleanup() {
-  if [ -n "$CONTAINER_ID" ]; then
-    docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
-  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -90,6 +86,7 @@ validate_official_release() {
 resolve_remote_tag_commit() {
   local repo="$1"
   local tag="$2"
+  local label="$3"
   local output commit
   if ! output="$(git ls-remote "https://github.com/${repo}.git" \
     "refs/tags/${tag}" "refs/tags/${tag}^{}")"; then
@@ -99,14 +96,45 @@ resolve_remote_tag_commit() {
   if [ -z "$commit" ]; then
     commit="$(printf '%s\n' "$output" | awk -v ref="refs/tags/${tag}" '$2 == ref { print $1; exit }')"
   fi
-  validate_commit "Frontend tag ${tag} commit" "$commit"
+  validate_commit "$label" "$commit"
   printf '%s' "$commit"
 }
 
-resolve_docker_hub_digest() {
+resolve_release_asset_digest() {
   local repo="$1"
   local tag="$2"
-  local token headers digest
+  local asset_name="$3"
+  local expected_prerelease="$4"
+  local release_json asset_count digest
+  if ! release_json="$(gh api "repos/${repo}/releases/tags/${tag}" 2>/dev/null)"; then
+    fail "No GitHub Release found for ${repo}@${tag}"
+  fi
+  if ! printf '%s' "$release_json" | jq -e \
+    --arg tag "$tag" \
+    --argjson prerelease "$expected_prerelease" \
+    '.draft == false and .prerelease == $prerelease and .tag_name == $tag' >/dev/null; then
+    fail "Release ${repo}@${tag} is draft, has an unexpected prerelease state, or has a different tag"
+  fi
+  asset_count="$(printf '%s' "$release_json" \
+    | jq --arg name "$asset_name" '[.assets[]? | select(.name == $name)] | length')"
+  if [ "$asset_count" -ne 1 ]; then
+    fail "Release ${repo}@${tag} must contain exactly one ${asset_name} asset, found ${asset_count}"
+  fi
+  digest="$(printf '%s' "$release_json" \
+    | jq -r --arg name "$asset_name" '.assets[] | select(.name == $name) | .digest // empty' \
+    | tr -d '\r')"
+  case "$digest" in
+    sha256:*) digest="${digest#sha256:}" ;;
+  esac
+  if ! printf '%s' "$digest" | grep -Eq '^[a-f0-9]{64}$'; then
+    fail "Release asset ${asset_name} for ${repo}@${tag} has no valid SHA-256 digest"
+  fi
+  printf '%s' "$digest"
+}
+
+docker_hub_token() {
+  local repo="$1"
+  local token
   if ! token="$(curl -fsSL --retry 3 --proto '=https' \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
     | jq -r '.token // empty')"; then
@@ -115,6 +143,51 @@ resolve_docker_hub_digest() {
   if [ -z "$token" ]; then
     fail "Docker Hub returned an empty pull token for ${repo}"
   fi
+  printf '%s' "$token"
+}
+
+docker_hub_manifest() {
+  local repo="$1"
+  local token="$2"
+  local reference="$3"
+  local manifest
+  if ! manifest="$(curl -fsSL --retry 3 --proto '=https' \
+    -H "Authorization: Bearer ${token}" \
+    -H 'Accept: application/vnd.oci.image.index.v1+json' \
+    -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+    -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
+    "https://registry-1.docker.io/v2/${repo}/manifests/${reference}")"; then
+    fail "Failed to fetch Docker Hub manifest for ${repo}@${reference}"
+  fi
+  printf '%s' "$manifest"
+}
+
+docker_hub_config_revision() {
+  local repo="$1"
+  local token="$2"
+  local manifest="$3"
+  local config_digest config_json revision
+  config_digest="$(printf '%s' "$manifest" | jq -r '.config.digest // empty' | tr -d '\r')"
+  if ! printf '%s' "$config_digest" | grep -Eq '^sha256:[a-f0-9]{64}$'; then
+    fail "Docker Hub manifest for ${repo} has an invalid config digest: ${config_digest:-<empty>}"
+  fi
+  if ! config_json="$(curl -fsSL --retry 3 --proto '=https' \
+    -H "Authorization: Bearer ${token}" \
+    "https://registry-1.docker.io/v2/${repo}/blobs/${config_digest}")"; then
+    fail "Failed to fetch Docker Hub image config for ${repo}@${config_digest}"
+  fi
+  revision="$(printf '%s' "$config_json" \
+    | jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' \
+    | tr -d '\r')"
+  printf '%s' "$revision"
+}
+
+resolve_docker_hub_digest() {
+  local repo="$1"
+  local tag="$2"
+  local token headers digest
+  token="$(docker_hub_token "$repo")"
   headers="$WORK/${repo//\//_}-${tag}.headers"
   curl -fsS --retry 3 --proto '=https' \
     -D "$headers" \
@@ -134,13 +207,64 @@ resolve_docker_hub_digest() {
   printf '%s' "$digest"
 }
 
-extract_frontend_image() {
-  local image="$1"
-  docker pull "$image" >/dev/null
-  CONTAINER_ID="$(docker create "$image")"
-  docker cp "$CONTAINER_ID:/usr/share/nginx/html/." "$FRONTEND_DIR/"
-  docker rm -f "$CONTAINER_ID" >/dev/null
-  CONTAINER_ID=""
+verify_docker_hub_image_revision() {
+  local repo="$1"
+  local tag="$2"
+  local digest="$3"
+  local expected_commit="$4"
+  local token manifest platforms count platform platform_digest platform_manifest revision
+  token="$(docker_hub_token "$repo")"
+  manifest="$(docker_hub_manifest "$repo" "$token" "$digest")"
+  platforms="$(printf '%s' "$manifest" | jq -r '
+    (.manifests // [])[]
+    | select(.platform.os == "linux" and (.platform.architecture == "amd64" or .platform.architecture == "arm64"))
+    | [.platform.architecture, .digest] | @tsv
+  ' | tr -d '\r')"
+  if [ -z "$platforms" ]; then
+    revision="$(docker_hub_config_revision "$repo" "$token" "$manifest")"
+    if [ "$revision" != "$expected_commit" ]; then
+      fail "Docker image ${repo}:${tag} (${digest}) revision ${revision:-<empty>} does not match expected commit ${expected_commit}"
+    fi
+    return 0
+  fi
+  count="$(printf '%s\n' "$platforms" | wc -l | tr -d '[:space:]')"
+  if [ "$count" -ne 2 ]; then
+    fail "Docker image ${repo}:${tag} (${digest}) must provide linux/amd64 and linux/arm64 manifests"
+  fi
+  while IFS=$'\t' read -r platform platform_digest; do
+    if ! printf '%s' "$platform_digest" | grep -Eq '^sha256:[a-f0-9]{64}$'; then
+      fail "Docker image ${repo}:${tag} (${digest}) has invalid linux/${platform} manifest digest: ${platform_digest:-<empty>}"
+    fi
+    platform_manifest="$(docker_hub_manifest "$repo" "$token" "$platform_digest")"
+    revision="$(docker_hub_config_revision "$repo" "$token" "$platform_manifest")"
+    if [ "$revision" != "$expected_commit" ]; then
+      fail "Docker image ${repo}:${tag} (${digest}) linux/${platform} revision ${revision:-<empty>} does not match expected commit ${expected_commit}"
+    fi
+  done <<< "$platforms"
+}
+
+download_frontend_release() {
+  local release_tag="$1"
+  local asset_name="$2"
+  local expected_sha256="$3"
+  local archive_dir="$WORK/frontend-release"
+  local archive="$archive_dir/$asset_name"
+  rm -rf "$archive_dir" "$FRONTEND_DIR"
+  mkdir -p "$archive_dir" "$FRONTEND_DIR"
+  if ! gh release download "$release_tag" --repo "$FRONTEND_REPO" \
+    --pattern "$asset_name" --dir "$archive_dir" >/dev/null; then
+    fail "Failed to download ${asset_name} from ${FRONTEND_REPO}@${release_tag}"
+  fi
+  if [ ! -f "$archive" ]; then
+    fail "Downloaded frontend release asset not found: $archive"
+  fi
+  if ! printf '%s  %s\n' "$expected_sha256" "$archive" | sha256sum -c -; then
+    fail "Frontend release asset ${asset_name} SHA-256 mismatch"
+  fi
+  if ! tar -xzf "$archive" -C "$FRONTEND_DIR"; then
+    fail "Failed to extract frontend release asset ${asset_name}"
+  fi
+  printf 'Downloaded frontend release %s (%s)\n' "$release_tag" "$asset_name"
 }
 
 previous_nightly_is_current() {
@@ -164,11 +288,15 @@ previous_nightly_is_current() {
   if ! jq -e \
     --arg tag "$PACKAGE_TAG" \
     --arg commit "$SOURCE_COMMIT" \
+    --arg frontend_commit "$FRONTEND_SOURCE_COMMIT" \
     --arg backend_image "$BACKEND_IMAGE" \
     --arg frontend_image "$FRONTEND_IMAGE" \
     '.channel == "nightly" and .tag == $tag
       and .backend.sourceCommit == $commit
+      and .backend.imageSourceCommit == $commit
       and .backend.image == $backend_image
+      and .frontend.sourceCommit == $frontend_commit
+      and .frontend.imageSourceCommit == $frontend_commit
       and .frontend.image == $frontend_image
       and (.packageVersion | type) == "string"
       and (.packageVersion | test("^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]{8}$"))' \
@@ -182,7 +310,7 @@ previous_nightly_is_current() {
     return 1
   fi
 
-  previous_version="$(jq -r '.packageVersion' "$metadata")"
+  previous_version="$(jq -r '.packageVersion' "$metadata" | tr -d '\r')"
   required_assets=(
     "SHA256SUMS"
     "packages-release.json"
@@ -216,13 +344,15 @@ if [ "$CHANNEL" = stable ]; then
   fi
   validate_commit "Backend release commit" "$SOURCE_COMMIT"
   backend_package_version="$(git -C "$REPO_ROOT" show "${SOURCE_COMMIT}:package.json" 2>/dev/null \
-    | jq -r '.version // empty')"
+    | jq -r '.version // empty' | tr -d '\r')"
   if [ "$backend_package_version" != "$BACKEND_VERSION" ]; then
     fail "Backend tag ${BACKEND_VERSION} has package.json version ${backend_package_version:-missing}"
   fi
 
-  validate_official_release "$FRONTEND_REPO" "$FRONTEND_VERSION"
-  FRONTEND_EXPECTED_COMMIT="$(resolve_remote_tag_commit "$FRONTEND_REPO" "$FRONTEND_VERSION")"
+  FRONTEND_EXPECTED_COMMIT="$(resolve_remote_tag_commit "$FRONTEND_REPO" "$FRONTEND_VERSION" "Frontend release tag ${FRONTEND_VERSION} commit")"
+  FRONTEND_RELEASE_TAG="$FRONTEND_VERSION"
+  FRONTEND_ASSET_NAME="rustdesk-console-web-${FRONTEND_VERSION}.tar.gz"
+  FRONTEND_ASSET_SHA256="$(resolve_release_asset_digest "$FRONTEND_REPO" "$FRONTEND_RELEASE_TAG" "$FRONTEND_ASSET_NAME" false)"
 
   expected_tag="packages-${BACKEND_VERSION}-${FRONTEND_VERSION}"
   refs_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${expected_tag}")"
@@ -237,39 +367,45 @@ if [ "$CHANNEL" = stable ]; then
   backend_image_tag="$BACKEND_VERSION"
   frontend_image_tag="$FRONTEND_VERSION"
 else
-  SOURCE_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
-  validate_commit "Backend main commit" "$SOURCE_COMMIT"
+  SOURCE_COMMIT="$(resolve_remote_tag_commit "$BACKEND_REPO" nightly "Backend nightly tag commit")"
+  if ! git -C "$REPO_ROOT" cat-file -e "${SOURCE_COMMIT}^{commit}" 2>/dev/null; then
+    fail "Backend nightly tag commit ${SOURCE_COMMIT} is not available in the checkout; fetch tags first"
+  fi
   BACKEND_VERSION="$(git -C "$REPO_ROOT" show "${SOURCE_COMMIT}:package.json" 2>/dev/null \
-    | jq -r '.version // empty')"
-  validate_stable_version "Backend package.json version on main" "$BACKEND_VERSION"
+    | jq -r '.version // empty' | tr -d '\r')"
+  validate_stable_version "Backend package.json version on nightly tag" "$BACKEND_VERSION"
+
+  FRONTEND_EXPECTED_COMMIT="$(resolve_remote_tag_commit "$FRONTEND_REPO" nightly "Frontend nightly tag commit")"
+  FRONTEND_RELEASE_TAG="nightly"
+  FRONTEND_ASSET_NAME="rustdesk-console-web-nightly.tar.gz"
+  FRONTEND_ASSET_SHA256="$(resolve_release_asset_digest "$FRONTEND_REPO" "$FRONTEND_RELEASE_TAG" "$FRONTEND_ASSET_NAME" true)"
   backend_image_tag="nightly"
   frontend_image_tag="nightly"
 fi
 
-BACKEND_IMAGE="${BACKEND_REPO}:${backend_image_tag}@$(resolve_docker_hub_digest "$BACKEND_REPO" "$backend_image_tag")"
-FRONTEND_IMAGE="${FRONTEND_REPO}:${frontend_image_tag}@$(resolve_docker_hub_digest "$FRONTEND_REPO" "$frontend_image_tag")"
+backend_digest="$(resolve_docker_hub_digest "$BACKEND_REPO" "$backend_image_tag")"
+frontend_digest="$(resolve_docker_hub_digest "$FRONTEND_REPO" "$frontend_image_tag")"
+BACKEND_IMAGE="${BACKEND_REPO}:${backend_image_tag}@${backend_digest}"
+FRONTEND_IMAGE="${FRONTEND_REPO}:${frontend_image_tag}@${frontend_digest}"
 
-extract_frontend_image "$FRONTEND_IMAGE"
-metadata_version="$(jq -r '.version // empty' "$FRONTEND_DIR/release-metadata.json")"
-metadata_commit="$(jq -r '.sourceCommit // empty' "$FRONTEND_DIR/release-metadata.json")"
-validate_stable_version "Frontend image metadata version" "$metadata_version"
-validate_commit "Frontend image metadata sourceCommit" "$metadata_commit"
-
-if [ "$CHANNEL" = stable ]; then
-  if [ "$metadata_version" != "$FRONTEND_VERSION" ]; then
-    fail "Frontend image metadata version ${metadata_version} does not match requested ${FRONTEND_VERSION}"
-  fi
-  if [ "$metadata_commit" != "$FRONTEND_EXPECTED_COMMIT" ]; then
-    fail "Frontend image sourceCommit ${metadata_commit} does not match tag ${FRONTEND_VERSION} commit ${FRONTEND_EXPECTED_COMMIT}"
-  fi
-  FRONTEND_SOURCE_COMMIT="$FRONTEND_EXPECTED_COMMIT"
-else
-  FRONTEND_VERSION="$metadata_version"
-  FRONTEND_SOURCE_COMMIT="$metadata_commit"
-  if ! gh api "repos/${FRONTEND_REPO}/commits/${FRONTEND_SOURCE_COMMIT}" >/dev/null 2>&1; then
-    fail "Frontend nightly image commit ${FRONTEND_SOURCE_COMMIT} is not available in ${FRONTEND_REPO}"
-  fi
+download_frontend_release "$FRONTEND_RELEASE_TAG" "$FRONTEND_ASSET_NAME" "$FRONTEND_ASSET_SHA256"
+metadata_version="$(jq -r '.version // empty' "$FRONTEND_DIR/release-metadata.json" | tr -d '\r')"
+metadata_commit="$(jq -r '.sourceCommit // empty' "$FRONTEND_DIR/release-metadata.json" | tr -d '\r')"
+validate_stable_version "Frontend release metadata version" "$metadata_version"
+validate_commit "Frontend release metadata sourceCommit" "$metadata_commit"
+if [ "$metadata_commit" != "$FRONTEND_EXPECTED_COMMIT" ]; then
+  fail "Frontend release sourceCommit ${metadata_commit} does not match tag ${FRONTEND_RELEASE_TAG} commit ${FRONTEND_EXPECTED_COMMIT}"
 fi
+if [ "$CHANNEL" = stable ] && [ "$metadata_version" != "$FRONTEND_VERSION" ]; then
+  fail "Frontend release metadata version ${metadata_version} does not match requested ${FRONTEND_VERSION}"
+fi
+if [ "$CHANNEL" = nightly ]; then
+  FRONTEND_VERSION="$metadata_version"
+fi
+FRONTEND_SOURCE_COMMIT="$metadata_commit"
+
+verify_docker_hub_image_revision "$BACKEND_REPO" "$backend_image_tag" "$backend_digest" "$SOURCE_COMMIT"
+verify_docker_hub_image_revision "$FRONTEND_REPO" "$frontend_image_tag" "$frontend_digest" "$FRONTEND_SOURCE_COMMIT"
 
 if [ "$CHANNEL" = nightly ]; then
   NIGHTLY_DATE="${NIGHTLY_DATE:-$(date -u +%Y%m%d)}"
@@ -325,9 +461,11 @@ jq -n \
   --arg backendRuntimeVersion "$BACKEND_RUNTIME_VERSION" \
   --arg backendSourceCommit "$SOURCE_COMMIT" \
   --arg backendImage "$BACKEND_IMAGE" \
+  --arg backendImageSourceCommit "$SOURCE_COMMIT" \
   --arg frontendVersion "$FRONTEND_VERSION" \
   --arg frontendSourceCommit "$FRONTEND_SOURCE_COMMIT" \
   --arg frontendImage "$FRONTEND_IMAGE" \
+  --arg frontendImageSourceCommit "$FRONTEND_SOURCE_COMMIT" \
   '{
     schemaVersion: 1,
     channel: $channel,
@@ -344,12 +482,14 @@ jq -n \
       version: $backendVersion,
       runtimeVersion: $backendRuntimeVersion,
       sourceCommit: $backendSourceCommit,
-      image: $backendImage
+      image: $backendImage,
+      imageSourceCommit: $backendImageSourceCommit
     },
     frontend: {
       version: $frontendVersion,
       sourceCommit: $frontendSourceCommit,
-      image: $frontendImage
+      image: $frontendImage,
+      imageSourceCommit: $frontendImageSourceCommit
     }
   }' > "$META_DIR/packages-release.json"
 
@@ -362,10 +502,11 @@ jq -n \
   printf -- '- **Generated at:** `%s`\n' "$GENERATED_AT"
   printf -- '- **Backend:** `%s` (runtime `%s`), commit [`%s`](https://github.com/%s/commit/%s)\n' \
     "$BACKEND_VERSION" "$BACKEND_RUNTIME_VERSION" "$SOURCE_COMMIT" "$BACKEND_REPO" "$SOURCE_COMMIT"
-  printf -- '  - Image: `%s`\n' "$BACKEND_IMAGE"
+  printf -- '  - Image: `%s` (source commit verified)\n' "$BACKEND_IMAGE"
   printf -- '- **Frontend:** `%s`, commit [`%s`](https://github.com/%s/commit/%s)\n' \
     "$FRONTEND_VERSION" "$FRONTEND_SOURCE_COMMIT" "$FRONTEND_REPO" "$FRONTEND_SOURCE_COMMIT"
-  printf -- '  - Image: `%s`\n\n' "$FRONTEND_IMAGE"
+  printf -- '  - Release asset: `%s` (SHA-256 verified)\n' "$FRONTEND_ASSET_NAME"
+  printf -- '  - Image: `%s` (source commit verified)\n\n' "$FRONTEND_IMAGE"
   printf '## Verification\n\n'
   printf 'Download all assets and verify them with `sha256sum -c SHA256SUMS`.\n\n'
   if [ -n "$WORKFLOW_RUN_URL" ]; then
