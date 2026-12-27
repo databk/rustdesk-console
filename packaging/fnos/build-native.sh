@@ -56,7 +56,7 @@ validate_frontend_dir "$FRONTEND_DIR"
 SEA_DIR="$WORK/sea"
 bash "$PACKAGING_DIR/scripts/build-sea-runtime.sh" "$SEA_DIR"
 
-python3 - "$SEA_DIR/build-info.json" "$VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
+python3 - "$SEA_DIR/build-info.json" "$BACKEND_VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
 import json
 import sys
 
@@ -87,7 +87,7 @@ mkdir -p "$PKG_DIR"
 cp -a "$PACKAGING_DIR/fnos/native/template/." "$PKG_DIR/"
 
 sed \
-  -e "s/@VERSION@/$VERSION/g" \
+  -e "s/@VERSION@/$PACKAGE_VERSION/g" \
   -e "s/@PLATFORM@/$FNOS_PLATFORM/g" \
   "$PACKAGING_DIR/fnos/native/template/manifest" > "$PKG_DIR/manifest"
 
@@ -129,7 +129,7 @@ fi
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-TARGET_FPK="$OUT_DIR/rustdesk-console-fnos-native-${FNOS_PLATFORM}-${VERSION}.fpk"
+TARGET_FPK="$OUT_DIR/rustdesk-console-fnos-native-${FNOS_PLATFORM}-${PACKAGE_VERSION}.fpk"
 mv -f "${BUILT[0]}" "$TARGET_FPK"
 
 printf 'Built %s (unsigned; not for publishing)\n' "$TARGET_FPK"

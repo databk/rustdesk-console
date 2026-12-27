@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish verified packages to a GitHub Release (requires running from a tag)'
+        description: 'Publish verified packages to a GitHub Release (requires running from a packages-<version> tag)'
         required: false
         default: false
         type: boolean
   push:
     tags:
-      - '*.*'
+      - 'packages-*'
 
 permissions:
   contents: read
@@ -26,24 +26,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify tag identity
+      - name: Verify package version and tag identity
         env:
           PUBLISH_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.publish || false }}
         run: |
           set -euo pipefail
-          VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' package.json | head -n 1)"
-          if [ -z "$VERSION" ]; then
-            echo "Unable to read version from package.json" >&2
+          PACKAGE_VERSION="$(head -n 1 packaging/VERSION | tr -d '\r')"
+          if ! printf '%s' "$PACKAGE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "packaging/VERSION must contain a stable semantic version" >&2
             exit 1
           fi
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME#v}"
-            if [ "$TAG" != "$VERSION" ]; then
-              echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${VERSION}" >&2
+            if [ "${GITHUB_REF_NAME}" != "packages-${PACKAGE_VERSION}" ]; then
+              echo "Tag ${GITHUB_REF_NAME} does not match packages-${PACKAGE_VERSION}" >&2
               exit 1
             fi
           elif [ "$PUBLISH_REQUESTED" = "true" ]; then
-            echo "Publishing requires running this workflow from a tag (for example, ${VERSION})." >&2
+            echo "Publishing requires running this workflow from the packages-${PACKAGE_VERSION} tag." >&2
             exit 1
           fi
 
@@ -335,10 +334,21 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Require a tag ref
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Require a matching packages tag
         run: |
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            echo "Publishing requires running this workflow from a Git tag." >&2
+          set -eu
+          PACKAGE_VERSION="$(head -n 1 packaging/VERSION | tr -d '\r')"
+          if ! printf '%s' "$PACKAGE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+            echo "packaging/VERSION must contain a stable semantic version." >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" != "tag" ] || [ "${GITHUB_REF_NAME}" != "packages-${PACKAGE_VERSION}" ]; then
+            echo "Publishing requires the packages-${PACKAGE_VERSION} tag." >&2
             exit 1
           fi
 

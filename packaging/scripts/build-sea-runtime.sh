@@ -6,6 +6,7 @@ set -euo pipefail
 DEST="${1:?usage: build-sea-runtime.sh <destination>}"
 require_command docker
 require_command tar
+require_backend_source_version
 
 WORK="$(mktemp -d)"
 cleanup() {
@@ -35,7 +36,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp/console-build-home \
   -e npm_config_cache=/tmp/console-npm-cache \
-  -e APP_VERSION="$VERSION" \
+  -e APP_VERSION="$BACKEND_VERSION" \
   -e SOURCE_COMMIT="$SOURCE_COMMIT" \
   -v "$SRC:/workspace" \
   -w /workspace \
@@ -55,4 +56,4 @@ test -d "$DEST/node_modules/sharp"
 test -d "$DEST/templates/email"
 test -d "$DEST/templates/oidc"
 
-printf 'Prepared SEA runtime for %s (%s) in %s\n' "$VERSION" "$SOURCE_COMMIT" "$DEST"
+printf 'Prepared SEA runtime for %s (%s) in %s\n' "$BACKEND_VERSION" "$SOURCE_COMMIT" "$DEST"

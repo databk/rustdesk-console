@@ -37,7 +37,7 @@ SEA_DIR="$WORK/sea"
 bash "$PACKAGING_DIR/scripts/build-sea-runtime.sh" "$SEA_DIR"
 
 require_command python3
-python3 - "$SEA_DIR/build-info.json" "$VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
+python3 - "$SEA_DIR/build-info.json" "$BACKEND_VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
 import json
 import sys
 
@@ -61,7 +61,7 @@ for key, value in expected.items():
 PY
 
 metadata="$SEA_DIR/release-metadata.json"
-grep -Fq "\"version\":\"$VERSION\"" "$metadata"
+grep -Fq "\"version\":\"$BACKEND_VERSION\"" "$metadata"
 grep -Fq "\"sourceCommit\":\"$SOURCE_COMMIT\"" "$metadata"
 
 # The SEA runtime is built in node:24-bookworm. Reject native ELF files that
@@ -129,7 +129,7 @@ chmod 0755 "$STAGE/usr/lib/rustdesk-console/backend/rustdesk-console"
 
 INSTALLED_SIZE="$(du -sk "$STAGE" | cut -f 1)"
 sed \
-  -e "s/@VERSION@/$VERSION/g" \
+  -e "s/@VERSION@/$PACKAGE_VERSION/g" \
   -e "s/@ARCH@/$DEB_ARCH/g" \
   -e "s/@INSTALLED_SIZE@/$INSTALLED_SIZE/g" \
   "$PACKAGING_DIR/debian/control.in" > "$STAGE/DEBIAN/control"
@@ -146,7 +146,7 @@ chmod 0644 "$STAGE/DEBIAN/md5sums"
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-DEB_FILE="$OUT_DIR/rustdesk-console_${VERSION}_${DEB_ARCH}.deb"
+DEB_FILE="$OUT_DIR/rustdesk-console_${PACKAGE_VERSION}_${DEB_ARCH}.deb"
 dpkg-deb --root-owner-group --build "$STAGE" "$DEB_FILE" >/dev/null
 
 printf 'Built %s\n' "$DEB_FILE"

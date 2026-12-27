@@ -11,8 +11,6 @@ usage() {
 [ "$#" -ge 1 ] || usage
 OUT_DIR="$1"
 
-require_backend_version
-
 HOST_ARCH="$(uname -m)"
 case "$HOST_ARCH" in
   x86_64|amd64) FNPACK_ARCH="amd64" ;;
@@ -41,7 +39,7 @@ mkdir -p "$PKG_DIR"
 cp -a "$PACKAGING_DIR/fnos/docker/template/." "$PKG_DIR/"
 
 sed \
-  -e "s/@VERSION@/$VERSION/g" \
+  -e "s/@VERSION@/$PACKAGE_VERSION/g" \
   "$PACKAGING_DIR/fnos/docker/template/manifest" > "$PKG_DIR/manifest"
 
 mkdir -p "$PKG_DIR/wizard" "$PKG_DIR/app/ui/images"
@@ -73,7 +71,7 @@ fi
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-TARGET_FPK="$OUT_DIR/rustdesk-console-fnos-docker-${VERSION}.fpk"
+TARGET_FPK="$OUT_DIR/rustdesk-console-fnos-docker-${PACKAGE_VERSION}.fpk"
 mv -f "${BUILT[0]}" "$TARGET_FPK"
 
 printf 'Built %s (unsigned; not for publishing)\n' "$TARGET_FPK"

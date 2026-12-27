@@ -5,9 +5,9 @@ set -euo pipefail
 PACKAGING_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd -- "$PACKAGING_DIR/.." && pwd)"
 
-VERSION="${VERSION:-$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/package.json" | head -n 1)}"
-if [ -z "${VERSION:-}" ]; then
-  echo "Unable to read the release version from package.json" >&2
+PACKAGE_VERSION="$(head -n 1 "$PACKAGING_DIR/VERSION" 2>/dev/null | tr -d '\r' || true)"
+if ! printf '%s' "$PACKAGE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+  echo "Unable to read a stable semantic version from $PACKAGING_DIR/VERSION" >&2
   exit 1
 fi
 
@@ -39,10 +39,12 @@ require_command() {
   fi
 }
 
-require_backend_version() {
-  if [ "$VERSION" != "$BACKEND_VERSION" ]; then
-    echo "The Docker package pins backend ${BACKEND_VERSION}, but package.json is ${VERSION};" >&2
-    echo "update packaging/scripts/common.sh in the same change." >&2
+ROOT_BACKEND_VERSION="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$REPO_ROOT/package.json" 2>/dev/null | head -n 1 || true)"
+
+require_backend_source_version() {
+  if [ -z "${ROOT_BACKEND_VERSION:-}" ] || [ "$ROOT_BACKEND_VERSION" != "$BACKEND_VERSION" ]; then
+    echo "packaging pins backend ${BACKEND_VERSION}, but package.json is ${ROOT_BACKEND_VERSION:-missing};" >&2
+    echo "update packaging/scripts/common.sh and the pinned image references in the same change." >&2
     exit 1
   fi
 }

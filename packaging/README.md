@@ -13,6 +13,9 @@ web frontend. They do **not** include `hbbs` or `hbbr`.
 | Debian / iNextOS / Armbian | `amd64`, `arm64` | `rustdesk-console_<version>_<arch>.deb` |
 | Synology DSM 7.2+ | `x86_64`, `armv8` | `rustdesk-console-<arch>-<version>-0001.spk` |
 
+`<version>` is the standalone package version from `packaging/VERSION`, not
+the backend or frontend application version.
+
 All packages expose the Console on HTTP port `21114`. Open
 `http://<host>:21114/setup` on a fresh installation to create the first
 administrator account. After setup, use `http://<host>:21114/`.
@@ -34,14 +37,33 @@ databk/rustdesk-console:1.15.0@sha256:1470c0b11bb90a373c5e275296911d2054ea73f6ff
 No local backend or frontend image build is performed for that package, and
 no `hbbs`/`hbbr` services are included.
 
+## Versioning
+
+Standalone packages use an independent stable semantic version stored in
+`packaging/VERSION` (currently `1.0.0`), with no prefix. Package filenames and
+package metadata (Debian `Version`, Synology `INFO`, fnOS `manifest`) use this
+package version. The runtime still reports the pinned backend version
+(`BACKEND_VERSION`, currently `1.15.0`); the frontend version is pinned
+separately (`FRONTEND_VERSION`, currently `1.10.0`). When either component
+changes, update its version and image digest in `packaging/scripts/common.sh`
+and the Compose template if needed, then increment `packaging/VERSION` for the
+new package release.
+
+Package releases use Git tags of the form `packages-<package-version>` (for
+example `packages-1.0.0`), also without a `v` prefix. The `packages-` namespace
+is required so the tag is not treated as a stable Console application release
+by the updater catalog. Package releases are independent of the backend and
+frontend release tag series and do not require an `update-manifest.json`.
+
 ## CI workflow
 
-`.github/workflows/packages.yml` is triggered manually or by tag pushes.
+`.github/workflows/packages.yml` is triggered manually or by `packages-*` tag
+pushes.
 
 - By default it builds and uploads artifacts plus SHA-256 checksums only.
 - Publishing to a GitHub Release requires `workflow_dispatch` with
-  `publish` enabled **and** running the workflow from a Git tag matching the
-  version in `package.json` (an optional leading `v` is accepted).
+  `publish` enabled **and** running the workflow from a tag matching
+  `packages-<package-version>` from `packaging/VERSION` (no `v` prefix).
 - The publish job only runs when every selected package job and the bundle job
   succeed. It verifies the consolidated `SHA256SUMS` before uploading files.
 - All matrices use separate x86_64 and arm64 runners where the package contains
@@ -116,7 +138,7 @@ empty. The systemd unit runs `rustdesk-console migrate` as `ExecStartPre`
 before the backend starts. Configuration edits are preserved across upgrades.
 
 ```bash
-sudo apt install ./rustdesk-console_1.15.0_amd64.deb
+sudo apt install ./rustdesk-console_1.0.0_amd64.deb
 sudo systemctl status rustdesk-console
 sudo systemctl restart rustdesk-console
 ```
@@ -220,8 +242,9 @@ Environment files and credentials are package-local and mode-restricted:
 
 A random 64-hex-character `JWT_SECRET` is generated when it is missing or its
 effective value is empty (for example, quoted-empty in an environment file).
-Keep these files private; changing the secret invalidates existing sessions. On upgrades, existing configuration files are preserved and missing
-keys are filled in without overwriting user values.
+Keep these files private; changing the secret invalidates existing sessions.
+On upgrades, existing configuration files are preserved and missing keys are
+filled in without overwriting user values.
 
 ## Verification and checksums
 

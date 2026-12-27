@@ -38,6 +38,8 @@ if [ "$host_match" != true ]; then
   exit 1
 fi
 
+require_backend_source_version
+
 WORK="$(mktemp -d)"
 cleanup() {
   rm -rf "$WORK"
@@ -57,7 +59,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp/console-build-home \
   -e npm_config_cache=/tmp/console-npm-cache \
-  -e APP_VERSION="$VERSION" \
+  -e APP_VERSION="$BACKEND_VERSION" \
   -e SOURCE_COMMIT="$SOURCE_COMMIT" \
   -e TARGET_NODE_ARCH="$NODE_ARCH" \
   -v "$REPO_ROOT:/src:ro" \
@@ -138,7 +140,7 @@ install -m 0644 "$PACKAGING_DIR/assets/icon-64.png" "$OUTER/PACKAGE_ICON.PNG"
 install -m 0644 "$PACKAGING_DIR/assets/icon-256.png" "$OUTER/PACKAGE_ICON_256.PNG"
 
 sed \
-  -e "s/@VERSION@/$VERSION/g" \
+  -e "s/@VERSION@/$PACKAGE_VERSION/g" \
   -e "s/@ARCH@/$PKG_ARCH/g" \
   "$PACKAGING_DIR/synology/INFO.in" > "$OUTER/INFO"
 chmod 0644 "$OUTER/INFO"
@@ -149,7 +151,7 @@ tar -C "$TARGET" \
 
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-SPK="$OUT_DIR/rustdesk-console-${PKG_ARCH}-${VERSION}-0001.spk"
+SPK="$OUT_DIR/rustdesk-console-${PKG_ARCH}-${PACKAGE_VERSION}-0001.spk"
 (
   cd "$OUTER"
   tar --owner=0 --group=0 --numeric-owner -cf "$SPK" \
