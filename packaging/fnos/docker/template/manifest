@@ -1,5 +1,5 @@
 appname=rustdesk-console
-version="@VERSION@"
+version="@FNOS_VERSION@"
 display_name="RustDesk Console"
 desc="Self-hosted RustDesk Console using the official backend and web containers. No bundled RustDesk server (hbbs/hbbr)."
 source=thirdparty

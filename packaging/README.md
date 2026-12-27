@@ -61,14 +61,25 @@ frontend versions; there is no separate version file to bump.
   digests resolved when preparation starts, after verifying both image
   revisions match their repositories' `nightly` tag commits.
 
-Package filenames and package metadata (Debian `Version`, Synology `INFO`,
-fnOS `manifest`) use `PACKAGE_VERSION`. Runtime backend metadata (`package.json`,
-`build-info.json`, and `release-metadata.json`) uses the runtime backend
-version: the selected backend version for stable packages and
-`<backend-base-version>-nightly.<YYYYMMDD>` for Nightly. Every
-`PACKAGE_VERSION` segment is numeric, separated by `.`, `-`, or `_`, and within
-Synology's `0`-`2147483647` limit, so the derived version is valid for Debian,
-Synology, and fnOS.
+Package filenames, tags, Debian `Version`, and Synology `INFO` use
+`PACKAGE_VERSION`. Runtime backend metadata (`package.json`, `build-info.json`,
+and `release-metadata.json`) uses the runtime backend version: the selected
+backend version for stable packages and
+`<backend-base-version>-nightly.<YYYYMMDD>` for Nightly.
+
+fnOS `manifest` files use a separate `FNOS_VERSION` because `fnpack` only
+accepts `x.y.z` or `x.y.z-r` with at most six digits per component:
+
+- Stable: `<backend-version>-<frontend-revision>`, where a frontend version
+  `a.b.c` is encoded as `a * 10000 + b * 100 + c` (each component `0`-`99`),
+  for example `1.15.0-11000` for backend `1.15.0` and frontend `1.10.0`.
+- Nightly: `<backend-version>-<YYMMDD>`, for example `1.15.0-261227` for
+  Nightly date `2026-12-27`.
+
+Every `PACKAGE_VERSION` segment is numeric, separated by `.`, `-`, or `_`, and
+within Synology's `0`-`2147483647` limit, so the derived package version is
+valid for Debian and Synology; `FNOS_VERSION` is validated separately for
+fnOS.
 
 Package tags use the `packages-` namespace so they are not treated as stable
 Console application releases by the updater catalog:
@@ -150,8 +161,8 @@ ELF file requires a glibc symbol newer than 2.36.
 ### Manual build commands
 
 Package builds read their context from environment variables.
-`PACKAGE_VERSION`, `PACKAGE_TAG`, and `BACKEND_RUNTIME_VERSION` are derived
-from `PACKAGE_CHANNEL`, the component versions, and (for Nightly)
+`PACKAGE_VERSION`, `PACKAGE_TAG`, `BACKEND_RUNTIME_VERSION`, and `FNOS_VERSION`
+are derived from `PACKAGE_CHANNEL`, the component versions, and (for Nightly)
 `NIGHTLY_DATE`. `SOURCE_COMMIT` selects the backend commit to build; packaging
 scripts and templates still come from the current checkout. The build scripts
 export that commit with `git archive`, so the commit and tags must be present
@@ -240,6 +251,10 @@ A normal remove preserves data and configuration. `apt purge` removes
 - Data: `${SYNOPKG_PKGVAR}` (typically `/var/packages/rustdesk-console/var`)
 - Logs/PID: `${SYNOPKG_PKGVAR}/rustdesk-console.log` and
   `${SYNOPKG_PKGVAR}/rustdesk-console.pid`
+
+Native production dependencies are installed in the `node:26-bookworm` build
+container, and `sqlite3` is rebuilt from source there so the packaged addon does
+not depend on prebuilt binaries targeting a newer glibc.
 
 Install the SPK from Package Center. The `Node.js_v26` package must be
 installed and enabled. Package scripts run as the unprivileged package user

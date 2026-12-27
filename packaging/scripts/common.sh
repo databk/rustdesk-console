@@ -48,6 +48,14 @@ validate_package_version() {
   done
 }
 
+validate_fnos_version() {
+  local version="$1"
+  if ! printf '%s' "$version" | grep -Eq '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9]{1,6})?$'; then
+    echo "fnOS package version must use x.y.z or x.y.z-r with at most 6 digits per component: $version" >&2
+    exit 1
+  fi
+}
+
 validate_pinned_image() {
   local name="$1"
   local image="$2"
@@ -100,6 +108,14 @@ case "$PACKAGE_CHANNEL" in
     PACKAGE_TAG="packages-${PACKAGE_VERSION}"
     NIGHTLY_DATE=""
     BACKEND_RUNTIME_VERSION="$BACKEND_VERSION"
+    IFS='.' read -r frontend_major frontend_minor frontend_patch <<< "$FRONTEND_VERSION"
+    if [ "$((10#$frontend_major))" -gt 99 ] \
+      || [ "$((10#$frontend_minor))" -gt 99 ] \
+      || [ "$((10#$frontend_patch))" -gt 99 ]; then
+      echo "FRONTEND_VERSION components must be 0-99 to encode the fnOS package version: $FRONTEND_VERSION" >&2
+      exit 1
+    fi
+    FNOS_VERSION="${BACKEND_VERSION}-$((10#$frontend_major * 10000 + 10#$frontend_minor * 100 + 10#$frontend_patch))"
     backend_image_tag="$BACKEND_VERSION"
     frontend_image_tag="$FRONTEND_VERSION"
     ;;
@@ -131,6 +147,7 @@ case "$PACKAGE_CHANNEL" in
     PACKAGE_VERSION="$expected_package_version"
     PACKAGE_TAG="packages-nightly"
     BACKEND_RUNTIME_VERSION="${BACKEND_VERSION}-nightly.${NIGHTLY_DATE}"
+    FNOS_VERSION="${BACKEND_VERSION}-${NIGHTLY_DATE:2:6}"
     backend_image_tag="nightly"
     frontend_image_tag="nightly"
     ;;
@@ -141,11 +158,12 @@ case "$PACKAGE_CHANNEL" in
 esac
 
 validate_package_version "$PACKAGE_VERSION"
+validate_fnos_version "$FNOS_VERSION"
 validate_pinned_image "databk/rustdesk-console" "$BACKEND_IMAGE" "$backend_image_tag"
 validate_pinned_image "databk/rustdesk-console-web" "$FRONTEND_IMAGE" "$frontend_image_tag"
 
 export SOURCE_COMMIT PACKAGE_CHANNEL BACKEND_VERSION FRONTEND_VERSION BACKEND_IMAGE FRONTEND_IMAGE
-export PACKAGE_VERSION PACKAGE_TAG NIGHTLY_DATE BACKEND_RUNTIME_VERSION
+export PACKAGE_VERSION PACKAGE_TAG NIGHTLY_DATE BACKEND_RUNTIME_VERSION FNOS_VERSION
 
 # Pinned build tooling. The official backend/frontend images and their digests
 # are supplied by the packaging workflow after resolving the requested release.

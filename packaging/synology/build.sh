@@ -78,6 +78,9 @@ docker run --rm \
 
     rm -rf node_modules
     npm ci --omit=dev
+    # sqlite3 prebuilt binaries can require a newer glibc than bookworm; build
+    # the native addon against the container baseline instead.
+    npm rebuild sqlite3 --build-from-source
 
     test -f dist/main.js
     test -d dist/modules/email/templates
