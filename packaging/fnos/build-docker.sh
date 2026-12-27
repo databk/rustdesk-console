@@ -22,8 +22,8 @@ case "$HOST_ARCH" in
 esac
 
 COMPOSE_TEMPLATE="$PACKAGING_DIR/fnos/docker/template/app/docker/docker-compose.yaml"
-grep -Fq "image: $BACKEND_IMAGE" "$COMPOSE_TEMPLATE"
-grep -Fq "image: $FRONTEND_IMAGE" "$COMPOSE_TEMPLATE"
+grep -Fq 'image: @BACKEND_IMAGE@' "$COMPOSE_TEMPLATE"
+grep -Fq 'image: @FRONTEND_IMAGE@' "$COMPOSE_TEMPLATE"
 
 WORK="$(mktemp -d)"
 cleanup() {
@@ -41,6 +41,16 @@ cp -a "$PACKAGING_DIR/fnos/docker/template/." "$PKG_DIR/"
 sed \
   -e "s/@VERSION@/$PACKAGE_VERSION/g" \
   "$PACKAGING_DIR/fnos/docker/template/manifest" > "$PKG_DIR/manifest"
+sed \
+  -e "s|@BACKEND_IMAGE@|$BACKEND_IMAGE|g" \
+  -e "s|@FRONTEND_IMAGE@|$FRONTEND_IMAGE|g" \
+  "$COMPOSE_TEMPLATE" > "$PKG_DIR/app/docker/docker-compose.yaml"
+grep -Fq "image: $BACKEND_IMAGE" "$PKG_DIR/app/docker/docker-compose.yaml"
+grep -Fq "image: $FRONTEND_IMAGE" "$PKG_DIR/app/docker/docker-compose.yaml"
+if grep -Eq '@[A-Z_]+@' "$PKG_DIR/manifest" "$PKG_DIR/app/docker/docker-compose.yaml"; then
+  echo "Unresolved placeholder remains in fnOS Docker package metadata" >&2
+  exit 1
+fi
 
 mkdir -p "$PKG_DIR/wizard" "$PKG_DIR/app/ui/images"
 install -m 0644 "$PACKAGING_DIR/assets/icon-64.png" "$PKG_DIR/ICON.PNG"

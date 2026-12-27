@@ -56,7 +56,7 @@ validate_frontend_dir "$FRONTEND_DIR"
 SEA_DIR="$WORK/sea"
 bash "$PACKAGING_DIR/scripts/build-sea-runtime.sh" "$SEA_DIR"
 
-python3 - "$SEA_DIR/build-info.json" "$BACKEND_VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
+python3 - "$SEA_DIR/build-info.json" "$BACKEND_RUNTIME_VERSION" "$SOURCE_COMMIT" "$SEA_ARCH" <<'PY'
 import json
 import sys
 
