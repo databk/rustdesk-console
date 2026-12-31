@@ -1,174 +1,321 @@
-# Standalone Console packages
+# Standalone System Packages (Debian / Synology / fnOS)
 
-This directory builds Console-only packages for fnOS, Debian-derived systems,
-and Synology DSM 7. They contain the RustDesk Console backend and the official
-web frontend. They do **not** include `hbbs` or `hbbr`.
+**English** · [简体中文](README.zh-CN.md)
+
+[Home](../README.md) · [Operations Guide](../docs/guide.md)
+
+This directory builds standalone system packages for **fnOS**, **Debian-based Linux**, and **Synology DSM 7**. Each package includes the RustDesk Console backend and the official web frontend. They do **not** include `hbbs` or `hbbr`.
+
+> [!TIP]
+> All packages listen on HTTP port `21114`. After a fresh install, open `http://<host>:21114/setup` to create the first administrator account, then sign in at `http://<host>:21114/`.
+
+---
 
 ## Packages
 
-| Target | Architectures | Package |
-| --- | --- | --- |
-| fnOS Native | `x86`, `arm` | `rustdesk-console-fnos-native-<arch>-<version>.fpk` |
-| fnOS Docker | `all` (x86_64 and aarch64 images) | `rustdesk-console-fnos-docker-<version>.fpk` |
-| Debian / iNextOS / Armbian | `amd64`, `arm64` | `rustdesk-console_<version>_<arch>.deb` |
-| Synology DSM 7.2+ | `x86_64`, `armv8` | `rustdesk-console-<arch>-<version>-0001.spk` |
+| Target | Architectures | Package Filename |
+| :--- | :--- | :--- |
+| **fnOS Native** | `x86`, `arm` | `rustdesk-console-fnos-native-<arch>-<version>.fpk` |
+| **fnOS Docker** | `all` (`x86_64` and `aarch64` images) | `rustdesk-console-fnos-docker-<version>.fpk` |
+| **Debian / iNextOS / Armbian** | `amd64`, `arm64` | `rustdesk-console_<version>_<arch>.deb` |
+| **Synology DSM 7.2+** | `x86_64`, `armv8` | `rustdesk-console-<arch>-<version>-0001.spk` |
 
-`<version>` is the derived standalone package version
-(`<backend-version>-<frontend-version>` for stable releases and
-`<backend-version>-<frontend-version>.<YYYYMMDD>` for Nightly builds), not an
-application version by itself.
+- **Combined version (`<version>`)**: `<version>` combines the backend and frontend versions (`<backend-version>-<frontend-version>` for stable releases, or `<backend-version>-<frontend-version>.<YYYYMMDD>` for Nightly), rather than referring to a single component.
+- **Official frontend files**: The frontend is never rebuilt from source here. CI downloads the official frontend GitHub Release archive (`rustdesk-console-web-1.10.0.tar.gz` for stable or `rustdesk-console-web-nightly.tar.gz` for Nightly), verifies its GitHub asset SHA-256 digest, and checks that `release-metadata.json` matches the expected frontend version and source commit.
+- **Pinned fnOS Docker images**: For fnOS Docker, CI resolves the official backend and frontend image tags to pinned image digests (SHA-256), verifies that their OCI revisions match the expected component commits, and writes those pinned references into the Compose template. No images are built locally, and no `hbbs`/`hbbr` services are bundled.
+- **Local builds**: Local builds require explicit digest-pinned image references and extract the frontend with `extract-frontend.sh` (the frontend image ships the same `dist/` files as the Release archive).
 
-All packages expose the Console on HTTP port `21114`. Open
-`http://<host>:21114/setup` on a fresh installation to create the first
-administrator account. After setup, use `http://<host>:21114/`.
+### Download and Verify (All Platforms)
 
-The frontend is never built from source here. The packaging workflow downloads
-the official frontend GitHub Release archive (`rustdesk-console-web-1.10.0.tar.gz`
-for stable or `rustdesk-console-web-nightly.tar.gz` for Nightly), verifies its
-GitHub asset SHA-256 digest, and requires `release-metadata.json` to match the
-expected frontend version and source commit. For fnOS Docker, the workflow also
-resolves the official backend and frontend image tags to immutable manifest
-digests and verifies their OCI revisions match the expected component commits.
-Local builds must supply explicit digest-pinned image references and extract
-the frontend with `extract-frontend.sh`; the frontend image ships the same
-`dist/` assets as the Release archive.
+1. Open [GitHub Releases](https://github.com/databk/rustdesk-console/releases) and find the package release tag you want:
+   - **Stable**: `packages-<backend>-<frontend>` (for example, `packages-1.15.0-1.10.0`)
+   - **Nightly**: `packages-nightly`
+2. Download the package matching your platform and CPU architecture together with `SHA256SUMS` from the same release into the same directory.
+3. Verify the file integrity before installing:
 
-The fnOS Docker package pulls the digest-pinned official frontend image and
-the digest-pinned official backend image when the application starts. The
-workflow injects the resolved references into the Compose template for each
-release. No local backend or frontend image build is performed for that
-package, and no `hbbs`/`hbbr` services are included.
+```bash
+sha256sum -c --ignore-missing SHA256SUMS
+```
 
-## Versioning
+Confirm that the output prints `<your-package-filename>: OK`.
 
-Standalone package versions are derived automatically from the backend and
-frontend versions; there is no separate version file to bump.
+---
 
-- Stable: `PACKAGE_VERSION` is `<backend-version>-<frontend-version>` (for
-  example `1.15.0-1.10.0`) using the `backend_version` and `frontend_version`
-  workflow inputs. The workflow verifies that both official stable GitHub
-  Releases and their tags exist, builds the backend source from the backend
-  release tag commit, validates the frontend Release archive against its tag
-  commit, and verifies both Docker image revisions match those commits.
-- Nightly: `PACKAGE_VERSION` is
-  `<backend-base-version>-<frontend-base-version>.<YYYYMMDD>` (for example
-  `1.15.0-1.10.0.20261227`). The backend base version comes from `package.json`
-  at the backend `nightly` tag commit, and native backend packages are built
-  from that commit with runtime version
-  `<backend-base-version>-nightly.<YYYYMMDD>`. The frontend base version comes
-  from the frontend `nightly` Release archive's `release-metadata.json`. The
-  fnOS Docker package pins the `nightly` backend and frontend images at the
-  digests resolved when preparation starts, after verifying both image
-  revisions match their repositories' `nightly` tag commits.
+## Platform Guides
 
-Package filenames, tags, Debian `Version`, and Synology `INFO` use
-`PACKAGE_VERSION`. Runtime backend metadata (`package.json`, `build-info.json`,
-and `release-metadata.json`) uses the runtime backend version: the selected
-backend version for stable packages and
-`<backend-base-version>-nightly.<YYYYMMDD>` for Nightly.
+### Debian / iNextOS / Armbian (`.deb`)
 
-fnOS `manifest` files use a separate `FNOS_VERSION` because `fnpack` only
-accepts `x.y.z` or `x.y.z-r` with at most six digits per component:
+| Item | Value |
+| :--- | :--- |
+| **Package name** | `rustdesk-console` |
+| **Architectures** | `amd64`, `arm64` (`glibc 2.36+`) |
+| **Runtime** | `/usr/lib/rustdesk-console/backend/rustdesk-console` (SEA) |
+| **Frontend** | `/usr/lib/rustdesk-console/public/` |
+| **Systemd unit** | `rustdesk-console.service` |
+| **Configuration** | `/etc/rustdesk-console/backend.env` (Debian conffile) |
+| **Data directory** | `/var/lib/rustdesk-console` |
+| **Service account** | `rustdesk-console` (user and group) |
 
-- Stable: `<backend-version>-<frontend-revision>`, where a frontend version
-  `a.b.c` is encoded as `a * 10000 + b * 100 + c` (each component `0`-`99`),
-  for example `1.15.0-11000` for backend `1.15.0` and frontend `1.10.0`.
-- Nightly: `<backend-version>-<YYMMDD>`, for example `1.15.0-261227` for
-  Nightly date `2026-12-27`.
+- **Dependencies**: Requires `libc6 (>= 2.36)`, `libstdc++6`, `libatomic1`, and `ca-certificates`.
+- **Setup & startup**: Post-install creates the service user and data directory, and generates a random `JWT_SECRET` in `backend.env` whenever it is missing or empty. Before launching the backend, the systemd unit runs `rustdesk-console migrate` via `ExecStartPre`.
+- **Upgrades & removal**: Your edits to `backend.env` are preserved across upgrades. `apt remove` keeps data and configuration; `apt purge` removes `/var/lib/rustdesk-console`, `/etc/rustdesk-console`, and the service account.
 
-Every `PACKAGE_VERSION` segment is numeric, separated by `.`, `-`, or `_`, and
-within Synology's `0`-`2147483647` limit, so the derived package version is
-valid for Debian and Synology; `FNOS_VERSION` is validated separately for
-fnOS.
+**Step-by-step guide:**
 
-Package tags use the `packages-` namespace so they are not treated as stable
-Console application releases by the updater catalog:
+1. **Install the `.deb` package** (replace the filename with the version and architecture you downloaded, `amd64` or `arm64`):
 
-- Stable releases use immutable tags
-  `packages-<backend-version>-<frontend-version>` (for example
-  `packages-1.15.0-1.10.0`).
-- Nightly releases use a moving `packages-nightly` tag and a prerelease that
-  is replaced in place only after a successful build.
+   ```bash
+   sudo apt update
+   sudo apt install ./rustdesk-console_1.15.0-1.10.0_amd64.deb
+   ```
 
-Package releases are independent of the backend and frontend release tag
-series and never include an `update-manifest.json`.
+   Then open `http://<host-ip>:21114/setup` in your browser to create the first administrator account.
 
-## CI workflow
+2. **Check service status and logs**:
 
-`.github/workflows/packages.yml` has no `push` trigger. It runs on:
+   ```bash
+   sudo systemctl status rustdesk-console
+   sudo journalctl -u rustdesk-console -f
+   ```
 
-- `workflow_dispatch` with `channel: stable` (requires `backend_version` and
-  `frontend_version`) or `channel: nightly` (optional `force`), and
-- a daily schedule at 18:00 UTC (02:00 CST), after the official backend and
-  frontend Nightly workflows, using the Nightly channel.
+3. **Edit configuration and restart**:
 
-The workflow must run from `refs/heads/main`. Its `prepare` job validates the
-inputs, resolves and verifies Docker Hub image digests and OCI revisions,
-verifies official Releases/tags for stable requests, downloads and validates
-the frontend Release archive, derives `PACKAGE_VERSION` and the tag, and
-checks for existing stable tags/releases. For Nightly it resolves the backend
-and frontend `nightly` tag commits, validates the frontend Release archive
-against the frontend tag commit, compares the previous `packages-nightly`
-release metadata, verifies its tag and assets are complete, and skips the build
-jobs when the backend commit and backend/frontend image digests are unchanged,
-unless `force` is enabled. All build jobs receive the prepared versions,
-commits, and pinned images; native backend builds export source from the
-selected backend commit instead of the packaging checkout's working tree.
+   ```bash
+   sudo nano /etc/rustdesk-console/backend.env
+   sudo systemctl restart rustdesk-console
+   ```
 
-The `bundle` job verifies all seven per-package checksums, requires the exact
-seven package filenames for `PACKAGE_VERSION`, and creates `SHA256SUMS`. Only
-after every build and bundle step succeeds does `publish` create the tag and
-GitHub Release. Stable publishing fails if its tag or Release already exists;
-if stable publication fails after creating its tag, the publish job removes the
-unpublished tag/Release so the same version can be retried. Nightly replaces
-`packages-nightly` and its prerelease only after verification.
-The release uploads the seven packages, `SHA256SUMS`, and
-`packages-release.json` metadata (component versions, source commits, image
-digests and verified image source commits, and workflow run). `make_latest`
-is disabled so package releases do not replace application releases as
-GitHub's latest.
+4. **Upgrade**: Download and verify the newer `.deb` package, then install it directly over the existing version (configuration and data are kept, and migrations run automatically on restart):
 
-All matrices use separate x86_64 and arm64 runners where the package contains
-architecture-specific native modules or executables.
+   ```bash
+   sudo apt install ./rustdesk-console_<new-version>_<arch>.deb
+   ```
 
-The workflow pins the Node build images and fnpack 1.3.4 with verified SHA-256
-hashes in `packaging/scripts/common.sh`. Official backend/frontend image tags
-are resolved by the workflow at preparation time and passed to the build jobs
-as digest-pinned references; the Compose template uses placeholders that are
-replaced during fnOS Docker packaging.
+5. **Uninstall**:
 
-fnpack produces unsigned packages with `fnpack build --nosign`. The resulting
-`.fpk` files are suitable for local/manual installation and testing only. They
-must not be submitted to the fnOS app store without being signed with a valid
-fnOS developer certificate.
+   ```bash
+   # Keep configuration (/etc/rustdesk-console) and data (/var/lib/rustdesk-console)
+   sudo apt remove rustdesk-console
 
-## Required build tools
+   # Completely remove package, configuration, data directory, and service account
+   sudo apt purge rustdesk-console
+   ```
 
-The build scripts are intended for Linux CI runners with:
+### Synology DSM 7.2+ (`.spk`)
+
+| Item | Value |
+| :--- | :--- |
+| **Package name** | `rustdesk-console` |
+| **Architectures** | `x86_64`, `armv8` |
+| **Minimum DSM** | `7.2-60085` |
+| **Prerequisite** | `Node.js_v26` (`pkg_min_ver=26.13.1-2010`), installed and enabled |
+| **Runtime** | `/var/packages/Node.js_v26/target/usr/local/bin/node` (app in `share/rustdesk-console`) |
+| **Configuration** | `${SYNOPKG_PKGVAR}/backend.env` |
+| **Data directory** | `${SYNOPKG_PKGVAR}` (typically `/var/packages/rustdesk-console/var`) |
+| **Logs & PID** | `${SYNOPKG_PKGVAR}/rustdesk-console.log` and `${SYNOPKG_PKGVAR}/rustdesk-console.pid` |
+
+- **Native addons**: Production dependencies are installed inside `node:26-bookworm`, and `sqlite3` is compiled from source there so the packaged binary does not depend on prebuilt addons that require a newer glibc.
+- **Installation & permissions**: Install and enable `Node.js_v26` in Package Center first, then manually upload and install the `.spk`. Package scripts run as the unprivileged package user via `conf/privilege`; on install or upgrade, they copy the default environment file if missing and generate a random `JWT_SECRET`.
+- **Service control & DSM integration**: The start script reads environment variables literally without shell expansion, runs `migrate`, starts the Node backend, tracks the PID file, and stops the process with `TERM` before falling back to `KILL`. Status checks follow DSM status exit codes (`0` running, `1` stale/dead PID, `3` not running, `4` unknown, `150` broken package). The DSM desktop shortcut and port `21114` firewall rule are registered via `app/config` and `app/rustdesk-console.sc`.
+
+**Step-by-step guide:**
+
+1. **Install and start `Node.js_v26`**: Open DSM **Package Center**, search for `Node.js_v26` (`26.13.1-2010` or newer), install it, and confirm its status is **Running**.
+2. **Install the `.spk` package**: In **Package Center**, click **Manual Install**, upload the `.spk` matching your NAS CPU architecture (`x86_64` for Intel/AMD models, `armv8` for ARM64 models), and finish the wizard.
+3. **Complete initial setup**: Open `http://<NAS-IP>:21114/setup` in your browser (or click the **RustDesk Console** shortcut on the DSM desktop) to create the first administrator account.
+4. **Edit configuration and view logs (SSH)**: Configuration is stored at `/var/packages/rustdesk-console/var/backend.env` and logs are written to `/var/packages/rustdesk-console/var/rustdesk-console.log`. After editing `backend.env`, restart the package in **Package Center** or over SSH:
+
+   ```bash
+   sudo vi /var/packages/rustdesk-console/var/backend.env
+   sudo synopkg restart rustdesk-console
+   sudo tail -n 100 -f /var/packages/rustdesk-console/var/rustdesk-console.log
+   ```
+
+5. **Upgrade**: Download and verify the newer `.spk`, then upload it via **Package Center → Manual Install**. Existing `backend.env` and SQLite data in `/var/packages/rustdesk-console/var` are preserved, and migrations run automatically on startup.
+
+### fnOS Native (`.fpk`)
+
+| Item | Value |
+| :--- | :--- |
+| **Platform** | `x86`, `arm` |
+| **Runtime** | SEA executable in `${TRIM_APPDEST}/backend/` |
+| **Frontend** | Static files in `${TRIM_APPDEST}/public/` |
+| **Configuration** | `${TRIM_PKGETC}/backend.env` |
+| **Data directory** | `${TRIM_PKGVAR}` |
+| **Logs & PID** | `${TRIM_PKGVAR}/rustdesk-console.log` and `${TRIM_PKGVAR}/rustdesk-console.pid` |
+
+- **Isolation & defaults**: Runs as the dedicated `rustdesk-console` user with `PUBLIC_DIR=${TRIM_APPDEST}/public`, `DATA_DIR=${TRIM_PKGVAR}`, `DB_TYPE=sqlite`, `HOST=0.0.0.0`, and `PORT=${TRIM_SERVICE_PORT}`. No system Node.js, `curl`, or `wget` is required.
+- **Setup & service control**: Install/upgrade scripts and `cmd/main` create a private config file and generate a random `JWT_SECRET` when missing. Startup runs `migrate` before launching the SEA binary; `cmd/main` implements `start`, `stop`, and `status` using a PID file and `TERM`-then-`KILL` shutdown.
+
+**Step-by-step guide:**
+
+1. **Download and verify**: Download `rustdesk-console-fnos-native-<arch>-<version>.fpk` matching your NAS CPU (`x86` or `arm`) together with `SHA256SUMS`, and verify the checksum.
+2. **Install via App Center**: Open fnOS **App Center** → **Manual Install**, upload the `.fpk` file, and confirm the unsigned local installation.
+3. **Complete initial setup**: Visit `http://<NAS-IP>:21114/setup` in your browser (or launch the desktop shortcut) to create the first administrator account.
+4. **Edit configuration and view logs**: Configuration lives at `${TRIM_PKGETC}/backend.env` and runtime logs are written to `${TRIM_PKGVAR}/rustdesk-console.log`. After editing options such as `LOG_LEVEL` or `TRUSTED_PROXY`, stop and start **RustDesk Console** in **App Center** to apply changes (`PUBLIC_DIR`, `DATA_DIR`, `HOST`, `PORT`, and `DB_TYPE=sqlite` are managed by the package launcher).
+5. **Upgrade**: Download and verify the newer `.fpk`, then upload it again via **App Center → Manual Install**. Existing configuration and data under `${TRIM_PKGVAR}` are preserved, and migrations run automatically on startup.
+
+### fnOS Docker (`.fpk`)
+
+| Item | Value |
+| :--- | :--- |
+| **Platform** | `all` |
+| **Compose project** | `rustdesk-console` (`config/resource` → `app/docker/docker-compose.yaml`) |
+| **Containers** | `rustdesk-console-fnos` and `rustdesk-console-web-fnos` |
+| **Images** | Digest-pinned official backend and frontend images pulled at runtime |
+| **Port mapping** | `${TRIM_SERVICE_PORT}:80` (web); backend listens internally on `3000` |
+| **Configuration** | `${TRIM_PKGETC}/backend.env` (mode `0600`, random `JWT_SECRET`, Compose `env_file`) |
+| **Data mount** | `${TRIM_PKGVAR}:/data` |
+| **Internal proxy** | Web container proxies API requests to `http://backend:3000` |
+
+- **Service control**: fnOS manages the Compose project directly. `cmd/main` returns immediately for `start`/`stop` and reports healthy `status` only when both containers are running.
+- **Runtime defaults**: The backend runs with `TRUSTED_PROXY=true`, stores SQLite data in `/data`, and runs migrations automatically on startup. No local image builds and no `hbbs`/`hbbr` containers are included.
+
+**Step-by-step guide:**
+
+1. **Confirm Docker is running**: Ensure the fnOS Docker service is enabled and running, and that your NAS can pull official images from Docker Hub.
+2. **Download and install**: Download `rustdesk-console-fnos-docker-<version>.fpk` and verify its SHA-256 checksum, then open fnOS **App Center** → **Manual Install** and upload the `.fpk`. On first start, fnOS automatically pulls the digest-pinned official backend and web images.
+3. **Complete initial setup**: Wait until both containers (`rustdesk-console-fnos` and `rustdesk-console-web-fnos`) are running, then visit `http://<NAS-IP>:21114/setup` to create the first administrator account.
+4. **Edit configuration and view logs**: Edit `${TRIM_PKGETC}/backend.env` for runtime options such as `LOG_LEVEL`, `DB_LOG`, or `DB_SLOW_QUERY_MS` (`DB_TYPE=sqlite`, `PORT=3000`, and `TRUSTED_PROXY=true` are set in the Compose file), then restart the app in **App Center**. View logs in the fnOS Docker app or over SSH with `docker logs -f rustdesk-console-fnos`.
+5. **Upgrade**: Download and verify the newer `rustdesk-console-fnos-docker-<version>.fpk`, then upload it via **App Center → Manual Install**. Existing data under `${TRIM_PKGVAR}` and `${TRIM_PKGETC}/backend.env` are preserved.
+
+> [!NOTE]
+> `fnpack` builds unsigned `.fpk` packages using `fnpack build --nosign`. These files are intended for local or manual installation and testing only, and must **not** be submitted to the fnOS app store without being signed with a valid fnOS developer certificate.
+
+---
+
+## Static Frontend Hosting and Configuration
+
+The backend serves the web frontend only when `PUBLIC_DIR` is explicitly set:
+
+- **API & WebSocket isolation**: All `/api` requests (including URL-encoded, backslash, dot-segment, and mixed-case paths) go straight to NestJS routes and are never intercepted by static files or SPA fallback. The browser remote control WebSocket endpoint `/api/web-client/socket` uses the built-in backend gateway directly, with no extra proxy needed on same-origin packages.
+- **Fallback rules**: Missing files under `/assets` and missing files with file extensions return `404`. Only extensionless `GET`/`HEAD` page routes outside `/api` and `/assets` fall back to `index.html`.
+
+Static asset cache headers match the official frontend Nginx configuration:
+
+| `Cache-Control` | Matched Assets |
+| :--- | :--- |
+| `no-store` | `index.html`, `sw.js`, `system-update-health.json`, `web-client-worker.json`, and SPA fallback responses |
+| `public, max-age=31536000, immutable` | `js`, `wasm`, `css`, `png`, `jpg`, `jpeg`, `gif`, `ico`, `svg`, `woff`, `woff2`, `ttf`, `eot` |
+| `no-cache` | All other static files |
+
+Each package stores its own permission-restricted environment file:
+
+| Package | Configuration Path |
+| :--- | :--- |
+| **Debian** | `/etc/rustdesk-console/backend.env` |
+| **Synology DSM 7** | `${SYNOPKG_PKGVAR}/backend.env` |
+| **fnOS Native** | `${TRIM_PKGETC}/backend.env` |
+| **fnOS Docker** | `${TRIM_PKGETC}/backend.env` |
+
+> [!IMPORTANT]
+> A random 64-hex-character `JWT_SECRET` is generated automatically whenever it is missing or its effective value is empty (for example, quoted-empty). Keep `backend.env` private — rotating `JWT_SECRET` signs out all active sessions. Upgrades preserve your existing `backend.env` without overwriting your edits (if `JWT_SECRET` is missing or empty, a new one is generated; Synology packages also backfill any newly added default keys).
+
+### Common `backend.env` Edits
+
+When editing `backend.env`, **keep your existing `JWT_SECRET=...` line untouched** and restart the service after saving.
+
+- **Change listening port or enable reverse-proxy headers** (Debian `.deb` and Synology `.spk`):
+
+  ```ini
+  PORT=21124
+  TRUSTED_PROXY=true
+  LOG_LEVEL=log
+  # Keep the auto-generated JWT_SECRET line as-is
+  ```
+
+- **Configure MySQL / MariaDB for a fresh database** (Debian `.deb` and Synology `.spk`; fnOS `.fpk` packages use SQLite by default). Changing `DB_TYPE` runs schema migrations on the target database and does **not** migrate existing users or devices from SQLite — an existing installation will open as an empty instance requiring `/setup`, while the original data stays in the SQLite file:
+
+  ```ini
+  # Set to mysql or mariadb
+  DB_TYPE=mysql
+  DB_HOST=127.0.0.1
+  DB_PORT=3306
+  DB_USERNAME=rustdesk_console
+  DB_PASSWORD=your-strong-password
+  DB_DATABASE=rustdesk_console
+  # Keep the auto-generated JWT_SECRET line as-is
+  ```
+
+---
+
+## Versioning and Release Tags
+
+Standalone package versions are derived automatically from the backend and frontend versions — there is no separate package version file to bump.
+
+| Channel | `PACKAGE_VERSION` | Runtime Backend Version | `FNOS_VERSION` | Git Tag |
+| :--- | :--- | :--- | :--- | :--- |
+| **Stable** | `<backend>-<frontend>`<br>(e.g., `1.15.0-1.10.0`) | `<backend>`<br>(e.g., `1.15.0`) | `<backend>-<frontend-rev>`<br>(e.g., `1.15.0-11000`) | `packages-<backend>-<frontend>` (fixed release tag) |
+| **Nightly** | `<backend>-<frontend>.<YYYYMMDD>`<br>(e.g., `1.15.0-1.10.0.20261227`) | `<backend>-nightly.<YYYYMMDD>`<br>(e.g., `1.15.0-nightly.20261227`) | `<backend>-<YYMMDD>`<br>(e.g., `1.15.0-261227`) | `packages-nightly` (rolling prerelease) |
+
+- **Version sources**:
+  - **Stable**: Uses the workflow's `backend_version` and `frontend_version` inputs. CI checks that both official stable GitHub Releases and tags exist, builds the backend from the release tag commit, verifies the frontend Release archive against its tag commit, and checks both Docker image revisions.
+  - **Nightly**: Reads the backend base version from `package.json` at the backend `nightly` tag commit and the frontend base version from the frontend `nightly` archive's `release-metadata.json`. fnOS Docker pins the `nightly` image digests resolved during preparation after confirming both revisions match their `nightly` tag commits.
+- **Where each version appears**: Package filenames, Git tags, Debian `Version`, and Synology `INFO` use `PACKAGE_VERSION`. Runtime backend metadata (`package.json`, `build-info.json`, and `release-metadata.json`) uses the runtime backend version.
+- **fnOS version encoding (`FNOS_VERSION`)**: Because `fnpack` only accepts `x.y.z` or `x.y.z-r` with at most 6 digits per segment, stable frontend version `a.b.c` (each segment `0`–`99`) is encoded as `a * 10000 + b * 100 + c` (for example, `1.10.0` → `11000`), while Nightly uses `<YYMMDD>` (for example, `2026-12-27` → `261227`).
+- **Format rules**: Every `PACKAGE_VERSION` segment is numeric, separated by `.`, `-`, or `_`, and stays within Synology's `0`–`2147483647` limit so it works on both Debian and Synology; `FNOS_VERSION` is validated separately for fnOS.
+- **Tag separation**: Tags use the `packages-` prefix so the Console system updater never mistakes them for standard Console application releases. Package releases stay separate from the backend/frontend release tag series, never include `update-manifest.json`, and update `packages-nightly` only after a full build passes.
+
+---
+
+## Verification and Checksums
+
+Every build job uploads its package together with a per-file `.sha256` checksum. The `bundle` job verifies every checksum, removes the temporary per-file `.sha256` files, requires all **seven** expected filenames for `PACKAGE_VERSION`, and generates a combined `SHA256SUMS` file in the `packages-bundle` artifact.
+
+Published GitHub Releases contain all seven packages, `SHA256SUMS`, `packages-release.json` (recording component versions, source commits, image digests, verified image source commits, and the workflow run), and generated release notes. `make_latest` is disabled so package releases never override application releases as the latest release.
+
+Verify downloaded packages before installing:
+
+```bash
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+---
+
+## CI Workflow and Manual Builds
+
+`.github/workflows/packages.yml` has no `push` trigger and must run on `refs/heads/main`. It runs on:
+
+- **`workflow_dispatch`**: `channel: stable` (requires `backend_version` and `frontend_version`) or `channel: nightly` (optional `force`).
+- **Daily schedule**: `18:00 UTC` (`02:00 CST`), after the official backend and frontend Nightly workflows finish, running on the `nightly` channel.
+
+Architecture-specific native modules and binaries are built on separate `x86_64` and `arm64` runners. Build containers (`node:24-bookworm` for Debian and fnOS Native SEA, `node:26-bookworm` for Synology) are defined in `packaging/scripts/common.sh`, where `fnpack 1.3.4` is also verified by SHA-256 checksums. Debian builds fail automatically if any ELF binary requires a glibc symbol newer than `2.36`.
+
+<details>
+<summary>CI pipeline details (<code>prepare</code>, <code>bundle</code>, and <code>publish</code> jobs)</summary>
+
+1. **`prepare`**:
+   - Validates workflow inputs, resolves Docker Hub image digests, and checks that OCI revisions match the component commits.
+   - For **stable**: confirms official GitHub Releases and tags exist and checks that the target `packages-*` tag or Release does not already exist.
+   - Downloads and verifies the official frontend Release archive (`release-metadata.json` + GitHub asset SHA-256), then computes `PACKAGE_VERSION`, `FNOS_VERSION`, and the release tag.
+   - For **Nightly**: resolves backend and frontend `nightly` tag commits, compares previous `packages-nightly` release metadata, confirms its existing tag and assets are complete, and skips builds if the backend commit and both image digests are unchanged (unless `force` is set).
+   - Passes the prepared versions, commits, and digest-pinned image references to all build jobs; native backend builds export source from the selected backend commit rather than the current checkout tree, and fnOS Docker fills placeholders in its Compose template.
+2. **`bundle`**:
+   - Verifies all seven per-package `.sha256` files, deletes them, checks the exact seven filenames for `PACKAGE_VERSION`, and writes `SHA256SUMS` inside the `packages-bundle` artifact.
+3. **`publish`**:
+   - Runs only after all build and bundle jobs succeed.
+   - Stable publishing fails if its tag or Release already exists; if publishing fails after creating the tag, the job cleans up the unpublished tag/Release so the same version can be retried.
+   - Nightly updates `packages-nightly` and its prerelease in place only after full verification.
+   - Uploads the seven packages, `SHA256SUMS`, and `packages-release.json`, with `make_latest` disabled.
+
+</details>
+
+<details>
+<summary>Required build tools and manual build commands</summary>
+
+### Required tools (Linux build host)
 
 - `bash`, `curl`, `git`, `tar`, `gzip`, `sha256sum`, `python3`
 - Docker
 - `dpkg-deb` and `readelf` (or `objdump`) for Debian packages
-- a build host matching the target architecture for arm packages
+- A build host matching the target architecture for ARM packages
+- `gh` and `jq` (used by CI `prepare` and `publish` jobs)
 
-The workflow's `prepare` and `publish` jobs also use `gh` and `jq`.
+### Environment setup
 
-The Packaged Node runtimes are built in `node:24-bookworm` for Debian and
-fnOS Native (SEA), and in `node:26-bookworm` for Synology (normal Node
-deployment plus production dependencies). Debian packages are rejected if any
-ELF file requires a glibc symbol newer than 2.36.
+Build scripts compute `PACKAGE_VERSION`, `PACKAGE_TAG`, `BACKEND_RUNTIME_VERSION`, and `FNOS_VERSION` from `PACKAGE_CHANNEL`, the component versions, and (for Nightly) `NIGHTLY_DATE`. `SOURCE_COMMIT` picks the backend commit exported with `git archive` (run `git fetch --tags` first if needed); packaging scripts and templates come from the current checkout.
 
-### Manual build commands
-
-Package builds read their context from environment variables.
-`PACKAGE_VERSION`, `PACKAGE_TAG`, `BACKEND_RUNTIME_VERSION`, and `FNOS_VERSION`
-are derived from `PACKAGE_CHANNEL`, the component versions, and (for Nightly)
-`NIGHTLY_DATE`. `SOURCE_COMMIT` selects the backend commit to build; packaging
-scripts and templates still come from the current checkout. The build scripts
-export that commit with `git archive`, so the commit and tags must be present
-locally (for example after `git fetch --tags`).
-
-Stable example:
+**Stable example:**
 
 ```bash
 export PACKAGE_CHANNEL=stable
@@ -179,7 +326,7 @@ export FRONTEND_IMAGE="databk/rustdesk-console-web:${FRONTEND_VERSION}@sha256:<d
 export SOURCE_COMMIT="$(git rev-parse "${BACKEND_VERSION}^{commit}")"
 ```
 
-Nightly example:
+**Nightly example:**
 
 ```bash
 export PACKAGE_CHANNEL=nightly
@@ -191,7 +338,7 @@ export FRONTEND_IMAGE="databk/rustdesk-console-web:nightly@sha256:<digest>"
 export SOURCE_COMMIT="$(git rev-parse nightly^{commit})"
 ```
 
-Then run:
+### Build commands
 
 ```bash
 # Extract the official frontend once from its digest-pinned image.
@@ -213,150 +360,4 @@ bash packaging/fnos/build-native.sh arm dist/out dist/frontend
 bash packaging/fnos/build-docker.sh dist/out
 ```
 
-## Debian package
-
-- Package name: `rustdesk-console`
-- Architectures: `amd64`, `arm64` (glibc 2.36 baseline)
-- Runtime: `/usr/lib/rustdesk-console/backend/rustdesk-console` (SEA)
-- Frontend: `/usr/lib/rustdesk-console/public/`
-- Service: `rustdesk-console.service`
-- Configuration: `/etc/rustdesk-console/backend.env` (Debian conffile)
-- Data: `/var/lib/rustdesk-console`
-- Service user/group: `rustdesk-console`
-
-The package depends on `libc6 (>= 2.36)`, `libstdc++6`, `libatomic1`, and
-`ca-certificates`. The post-install script creates the service user and data
-directory and generates a random `JWT_SECRET` in `backend.env` when absent or
-empty. The systemd unit runs `rustdesk-console migrate` as `ExecStartPre`
-before the backend starts. Configuration edits are preserved across upgrades.
-
-```bash
-sudo apt install ./rustdesk-console_1.15.0-1.10.0_amd64.deb
-sudo systemctl status rustdesk-console
-sudo systemctl restart rustdesk-console
-```
-
-A normal remove preserves data and configuration. `apt purge` removes
-`/var/lib/rustdesk-console`, `/etc/rustdesk-console`, and the service account.
-
-## Synology DSM 7 package
-
-- Package: `rustdesk-console`
-- Architectures: `x86_64`, `armv8`
-- DSM minimum: `7.2-60085`
-- Dependency: `Node.js_v26` (`pkg_min_ver=26.13.1-2010`)
-- Runtime: `/var/packages/Node.js_v26/target/usr/local/bin/node`
-  with the Console application in the package target under `share/rustdesk-console`
-- Configuration: `${SYNOPKG_PKGVAR}/backend.env`
-- Data: `${SYNOPKG_PKGVAR}` (typically `/var/packages/rustdesk-console/var`)
-- Logs/PID: `${SYNOPKG_PKGVAR}/rustdesk-console.log` and
-  `${SYNOPKG_PKGVAR}/rustdesk-console.pid`
-
-Native production dependencies are installed in the `node:26-bookworm` build
-container, and `sqlite3` is rebuilt from source there so the packaged addon does
-not depend on prebuilt binaries targeting a newer glibc.
-
-Install the SPK from Package Center. The `Node.js_v26` package must be
-installed and enabled. Package scripts run as the unprivileged package user
-via `conf/privilege`; post-install/post-upgrade copy the default environment
-file if needed and generate a random `JWT_SECRET`. The start script loads the
-environment literally, runs `migrate`, and then starts the Node backend. It
-manages the PID file and stops with TERM before escalating to KILL. Status
-checks use the DSM exit-code contract (`0` running, `1` stale/dead PID,
-`3` not running, `4` unknown, `150` broken package).
-
-The DSM UI shortcut and firewall port configuration are registered through
-`app/config` and `app/rustdesk-console.sc` on port `21114`.
-
-## fnOS Native package
-
-- Platform: `x86` or `arm`
-- Runtime: SEA executable in `${TRIM_APPDEST}/backend/`
-- Frontend: static files in `${TRIM_APPDEST}/public/`
-- Configuration: `${TRIM_PKGETC}/backend.env`
-- Data: `${TRIM_PKGVAR}`
-- Logs/PID: `${TRIM_PKGVAR}/rustdesk-console.log` and
-  `${TRIM_PKGVAR}/rustdesk-console.pid`
-
-The package runs as the isolated `rustdesk-console` package user. The
-environment uses `PUBLIC_DIR=${TRIM_APPDEST}/public`,
-`DATA_DIR=${TRIM_PKGVAR}`, `DB_TYPE=sqlite`, `HOST=0.0.0.0`, and
-`PORT=${TRIM_SERVICE_PORT}`. Install/upgrade initialization and `cmd/main`
-create a private configuration file and generate a random `JWT_SECRET` when
-absent. Startup runs `migrate` before launching the SEA binary; `cmd/main`
-implements `start`, `stop`, and `status` using a PID file and TERM-then-KILL
-shutdown. The package has no Node.js or curl/wget runtime dependency.
-
-## fnOS Docker package
-
-- Platform: `all`
-- Compose project: `rustdesk-console`, declared through
-  `config/resource` at `app/docker/docker-compose.yaml`
-- Containers: `rustdesk-console-fnos` and `rustdesk-console-web-fnos`
-- Images: official backend and frontend images pinned by digest in
-  `app/docker/docker-compose.yaml` for the release, pulled at runtime; no local
-  image build and no bundled `hbbs`/`hbbr`
-- Port: `${TRIM_SERVICE_PORT}:80` on the web container; backend listens on
-  `3000` internally
-- Configuration: `${TRIM_PKGETC}/backend.env` (generated with a random
-  `JWT_SECRET`, mode `0600`, and used as Compose `env_file`)
-- Data: `${TRIM_PKGVAR}:/data`
-- Reverse proxy: web container reaches the backend at `http://backend:3000`
-
-The Compose project is managed by fnOS. `cmd/main` returns immediately for
-`start`/`stop` and reports `status` only when both containers are running. The
-backend uses `TRUSTED_PROXY=true`, SQLite in `/data`, and runs migrations on
-start.
-
-## Static frontend hosting and configuration
-
-The backend only serves the SPA when `PUBLIC_DIR` is explicitly set. `/api`
-requests (including encoded, backslash, dot-segment and mixed-case variants)
-always pass through to the existing NestJS handlers and are never served from
-static files or the SPA fallback.
-The WebSocket endpoint `/api/web-client/socket` therefore continues to use the
-existing backend gateway; no additional proxy is needed for same-origin
-packages.
-
-Existing static files are served with the same cache policy as the official
-frontend nginx configuration:
-
-- `no-store`: `index.html`, `sw.js`, `system-update-health.json`,
-  `web-client-worker.json`, and SPA fallback responses
-- `public, max-age=31536000, immutable`: `js`, `wasm`, `css`, `png`, `jpg`,
-  `jpeg`, `gif`, `ico`, `svg`, `woff`, `woff2`, `ttf`, `eot`
-- `no-cache`: other static files
-
-Missing files under `/assets` and missing files with extensions return 404.
-Only extensionless `GET`/`HEAD` page routes outside `/api` and `/assets` fall
-back to `index.html`.
-
-Environment files and credentials are package-local and mode-restricted:
-
-- Debian: `/etc/rustdesk-console/backend.env`
-- Synology: `${SYNOPKG_PKGVAR}/backend.env`
-- fnOS Native: `${TRIM_PKGETC}/backend.env`
-- fnOS Docker: `${TRIM_PKGETC}/backend.env`
-
-A random 64-hex-character `JWT_SECRET` is generated when it is missing or its
-effective value is empty (for example, quoted-empty in an environment file).
-Keep these files private; changing the secret invalidates existing sessions.
-On upgrades, existing configuration files are preserved and missing keys are
-filled in without overwriting user values.
-
-## Verification and checksums
-
-Every package build job uploads its package together with a per-file `.sha256`
-checksum. The bundle job verifies those checksums, removes the per-file
-checksum files, requires the exact seven expected package filenames for
-`PACKAGE_VERSION`, and creates a single `SHA256SUMS` file. The `packages-bundle`
-artifact contains the seven packages and `SHA256SUMS`; publishing also uploads
-`packages-release.json` and uses generated release notes containing component
-commits, verified image source commits, and image digests.
-
-```bash
-sha256sum -c SHA256SUMS
-```
-
-Unsigned fnOS `.fpk` files produced by this workflow are never a substitute for
-a signed store submission.
+</details>

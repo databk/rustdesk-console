@@ -1,70 +1,80 @@
-# Cloned Windows clients
+# Windows Cloned Client Isolation
 
-The **Device Clone Isolation** setting (Settings → General → Device Clone
-Isolation) enables a Console-only identity mode for clients with the same
-reported UUID (for example, Windows images sharing MachineGuid) but different
-RustDesk numeric IDs. It defaults to off and is managed through the admin UI or
-`PUT /api/settings/general`. No environment variable is required.
+**English** · [简体中文](clone-isolation.zh-CN.md)
 
-In this mode, new devices get a deterministic internal key derived from the
-reported UUID AND RustDesk ID. Existing legacy records are reused only when both
-values match. Heartbeats, system information, presets, account binding, audit
-records, strategies and connection/disconnect queues use the same internal key.
-The numeric connection ID is unchanged. There is no schema migration and clients
-do not need registry changes or a special build.
+[Home](../README.md) · [Operations Guide](guide.md)
 
-The setting is read from the database into an in-memory snapshot at startup and
-refreshed on update and on a fixed interval, so multi-replica deployments that
-share one database converge without restarting each replica. A replica that has
-not yet picked up a newly enabled setting continues to resolve device identities
-in legacy mode for up to the refresh interval (60 seconds). Because enabling
-isolation is a deliberate, infrequent operation, perform it during a maintenance
-window when no new device heartbeats are expected, so every replica converges
-before accepting device writes again.
+Keeps cloned Windows machines separate inside Console when they report the same UUID (for example, systems imaged with the same `MachineGuid`) while using different RustDesk numeric IDs.
 
-## Enable and verify
+> [!NOTE]
+> **Device Clone Isolation** is **off** by default. You can toggle it in the admin UI (**Settings → General → Device Clone Isolation**) or via `PUT /api/settings/general`. No environment variables, database migrations, Windows registry edits, or custom client builds are needed.
 
-1. Back up the Console database.
-2. Sign in as an administrator, open Settings → General, turn on Device Clone
-   Isolation, and save. Alternatively, call `PUT /api/settings/general` with a
-   complete body, for example:
+---
+
+## How It Works
+
+When enabled, Console changes how it identifies devices internally without touching any client's RustDesk numeric connection ID:
+
+| Aspect | Default Mode | Clone Isolation Enabled |
+| :--- | :--- | :--- |
+| **Internal device key** | Reported client UUID only | Combined key built from reported UUID **and** RustDesk ID |
+| **Existing records** | Matched by UUID | Reused only when **both** UUID and RustDesk ID match |
+| **Numeric connection ID** | Unchanged | Unchanged |
+| **Where the key is used** | Heartbeats & basic device state | Heartbeats, system info, presets, account binding, audit records, strategies, and connection/disconnect queues |
+
+### Multi-Instance Config Sync
+
+Console loads this setting from the database into memory on startup, refreshes it immediately on updates, and re-checks it every **60 seconds**. Multi-instance deployments sharing one database sync automatically without restarting each instance.
+
+> [!IMPORTANT]
+> An instance that has not refreshed yet will keep matching devices by UUID only for up to **60 seconds**. Because this setting is rarely changed, it is best enabled during a quiet maintenance window when no new device heartbeats are coming in, so every instance picks up the updated setting before accepting new device writes.
+
+---
+
+## Enable and Verify
+
+1. **Back up the Console database** before changing this setting:
+
+   **SQLite (Docker Compose)** — stop Console, copy `./data` (including `rustdesk-console.db` and any `-wal`/`-shm` files), then start it again:
 
    ```bash
-   curl -X PUT /api/settings/general \
+   docker compose stop rustdesk-console && cp -a ./data "./data-backup-$(date +%Y%m%d-%H%M%S)" && docker compose start rustdesk-console
+   ```
+
+   *(For non-Docker SQLite deployments, stop the Console process and copy your `DATA_DIR` directory before restarting.)*
+
+   **MySQL / MariaDB**:
+
+   ```bash
+   mysqldump -h 127.0.0.1 -u rustdesk_console -p --single-transaction rustdesk_console > "backup-$(date +%Y%m%d-%H%M%S).sql"
+   ```
+
+2. **Enable the setting** as an administrator under **Settings → General → Device Clone Isolation** and save, or call `PUT /api/settings/general` directly (replace `<server-ip>` with your Console host and `<ADMIN_JWT_TOKEN>` with an admin JWT token):
+
+   ```bash
+   curl -X PUT 'http://<server-ip>:21114/api/settings/general' \
+     -H 'Authorization: Bearer <ADMIN_JWT_TOKEN>' \
      -H 'Content-Type: application/json' \
      -d '{"watermarkEnabled": true, "deviceCloneIsolation": true}'
    ```
 
-   `watermarkEnabled` is required; include the current watermark value so the
-   request does not reset it. `deviceCloneIsolation` is optional on update, but
-   must be sent to change it.
-3. Bring clone A and B online and allow their heartbeats and system information
-   to arrive. Verify that both IDs remain separate after several heartbeat
-   intervals, then add each to the same address book.
-4. Check independent aliases, group/strategy assignments, online status, login
-   and logout, and remote connections. Test on a database copy before production.
+   - `watermarkEnabled` is **required** — pass your current watermark setting so the request does not reset it (you can check the current value with `GET /api/settings/general`).
+   - `deviceCloneIsolation` is optional in update requests, so include it whenever you want to change it.
+3. **Bring clone A and clone B online** and allow their heartbeats and system info to report. Observe them across several heartbeat intervals to confirm both IDs remain separate, then add both devices to the same address book.
+4. **Verify everyday workflows**: check independent aliases, group and strategy assignments, online status, login/logout, and remote connections. Test on a copy of your database before enabling this in production.
 
-An old address-book entry follows the ID currently stored on its legacy peer row.
-If clones previously overwrote that row, check the ID before trusting its alias,
-saved password, ownership or strategy. The Console cannot reconstruct overwritten
-history or know which clone an old alias/password originally belonged to.
-New clone records intentionally do not inherit these settings.
+> [!WARNING]
+> **Existing records & address books**: An existing address-book entry stays tied to whichever RustDesk ID is currently stored on its legacy `peer` row. If clones overwrote that row before you enabled isolation, verify the ID before trusting its alias, saved password, owner, or strategy. Console cannot recover overwritten history or tell which clone originally owned an old alias or password, and new clone records intentionally do not copy those old settings.
 
-## Limits and rollback
+---
 
-- This does not fix UUID handling in hbbs, change MachineGuid, or separate clones
-  that report BOTH the same UUID and the same RustDesk ID. Test routing separately.
-- Changing a client's numeric ID creates a new Console device in this mode. The
-  old device keeps its address books and policy; reassign these explicitly.
-- System-info reporting and account binding require both ID and UUID in this
-  mode. A report without an ID is rejected with `ID_NOT_FOUND`; binding/unbinding
-  without an ID is skipped, avoiding accidental changes to another clone.
-- Do not casually toggle the setting off: legacy mode cannot resolve the derived
-  rows and may create duplicate or merged records. Roll back by stopping the
-  Console, restoring the pre-change database, and starting the original image.
-  Changes made since that backup will be lost.
-- No automatic cleanup of old rows is performed. Existing audit history is kept
-  as-is; new audit records use the resolved internal key.
+## Limits and Rollback
 
-Regression tests use simulated client reports with a real SQLite database. They
-do not replace a live test with your RustDesk 1.5.0 clients and hbbs deployment.
+- **Server & client scope**: This setting only affects Console. It does not change how `hbbs` handles UUIDs, does not modify Windows `MachineGuid`, and cannot separate clones that report **both** the same UUID and the same RustDesk ID. Test `hbbs` routing separately.
+- **Changing a numeric ID**: With isolation enabled, changing a client's RustDesk numeric ID creates a new device in Console. The old device keeps its address books and strategy, so you will need to reassign them manually.
+- **Both ID and UUID are required**: System-info uploads and account binding require **both** ID and UUID in this mode. A sysinfo upload without an ID is rejected with `ID_NOT_FOUND`; binding or unbinding without an ID is skipped so Console does not modify the wrong clone.
+- **Existing records & audit history**: Legacy rows are not cleaned up automatically. Past audit records stay as-is, while new audit records use the combined key.
+- **Test on real clients**: Automated tests in this repository run against simulated client reports and a real SQLite database; they do not replace testing with your actual RustDesk 1.5.0 clients and `hbbs` deployment.
+
+> [!CAUTION]
+> **Do not disable this setting after enabling it**: The default mode cannot recognize combined keys and may create duplicate devices or merge unrelated ones. To roll back, stop Console, restore the database backup taken before enabling isolation, and start the original image — any changes made after that backup will be lost.
