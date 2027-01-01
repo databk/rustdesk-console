@@ -148,7 +148,7 @@ See [System Updates](#system-updates) and [System Updates & Recovery](system-upd
 <details>
 <summary>Optional: Enable bundled RustDesk server (<code>server</code> profile — <code>databk/rustdesk-server</code>)</summary>
 
-The `server` profile deploys this project's companion [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) image (`hbbs` and `hbbr` with a built-in `/v1` management API), fully compatible with standard RustDesk clients.
+The `server` profile deploys this project's companion [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) image (`hbbs` and `hbbr` with a built-in `/v1` management API and Web Client P2P mode support), fully compatible with standard RustDesk clients.
 
 Add the following to `.env` (use `COMPOSE_PROFILES=server,updater` to enable both the bundled server and Web UI one-click updates):
 
@@ -525,7 +525,7 @@ Web remote control issues short-lived one-time connection tokens from Console an
    - `web_client.connect`: start browser remote desktop sessions
    - `web_client.file_transfer`: use browser file transfer channels (requires `web_client.connect` in the same role)
    - `web_client.view_camera`: view remote cameras (requires `web_client.connect` in the same role)
-5. *(Optional)* Enable **WebRTC P2P acceleration** and configure custom **STUN/TURN ICE servers**: when enabled, desktop sessions to RustDesk `1.5.0+` endpoints attempt direct P2P first and fall back automatically to relay mode (via Console) on failure, while file channels and camera sessions always use relay mode (via Console). Note that P2P data traffic does not pass through the Console gateway, so revoking permissions relies on the browser checking session status every 15 seconds; keep WebRTC P2P disabled if your compliance policy requires strict network-level forced disconnect.
+5. *(Optional)* Enable **Web Client P2P mode (WebRTC direct acceleration)** and configure custom **STUN/TURN ICE servers**: relay mode works with vanilla OSS `hbbs`/`hbbr`, while P2P mode requires an `hbbs` supporting full WebRTC SDP and bidirectional Trickle ICE forwarding (a `databk/rustdesk-server` release with the complete Trickle ICE fix; `hbbr` needs no changes) together with RustDesk `1.5.0+` endpoints. When enabled, desktop sessions attempt direct P2P first and fall back automatically to relay mode (via Console) whenever the server, endpoint, or network path does not support direct P2P; file channels and camera sessions always use relay mode. Note that P2P data traffic does not pass through the Console gateway, so revoking permissions relies on the browser checking session status every 15 seconds; keep WebRTC P2P disabled if your compliance policy requires strict network-level forced disconnect.
 6. Ensure your outer reverse proxy forwards WebSocket Upgrades for `/api/web-client/socket` while preserving the original `Origin` header (you do not need to expose `/ws/id` or `/ws/relay` publicly). To prevent browsers from connecting directly to `hbbs`/`hbbr` outside Console, close direct browser access on ports `21118`/`21119`.
 
 For the full authorization model, security boundaries, and Nginx examples, see [Web Client Permissions, P2P & Audit](web-client-integration.md) and [Web Client Gateway Deployment](../deploy/web-client-gateway/README.md).
