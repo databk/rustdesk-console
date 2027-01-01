@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="352" viewBox="0 0 900 352" fill="none" role="img" aria-label="RustDesk Console 系统架构">
+  <defs>
+    <marker id="arr-s-zh-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff" />
+    </marker>
+    <marker id="arr-d-zh-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e7681" />
+    </marker>
+  </defs>
+
+  <!-- Outer container -->
+  <rect x="0.5" y="0.5" width="899" height="351" rx="12" fill="#0d1117" stroke="#30363d" />
+
+  <!-- Column 1: Clients & Identity -->
+  <rect x="16" y="16" width="206" height="296" rx="10" fill="#161b22" stroke="#263241" />
+  <text x="30" y="38" fill="#8b949e" font-size="11.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">客户端与身份源</text>
+
+  <rect x="28" y="58" width="182" height="64" rx="8" fill="#0d1117" stroke="#30363d" />
+  <text x="119" y="85" text-anchor="middle" fill="#f0f6fc" font-size="13" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">RustDesk 客户端</text>
+  <text x="119" y="104" text-anchor="middle" fill="#8b949e" font-size="10.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Win / Linux / macOS / 移动端</text>
+
+  <rect x="28" y="140" width="182" height="64" rx="8" fill="#0d1117" stroke="#30363d" />
+  <text x="119" y="167" text-anchor="middle" fill="#f0f6fc" font-size="13" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">浏览器访问</text>
+  <text x="119" y="186" text-anchor="middle" fill="#8b949e" font-size="10.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">管理后台与网页远控</text>
+
+  <rect x="28" y="234" width="182" height="62" rx="8" fill="#0d1117" stroke="#30363d" stroke-dasharray="4 3" />
+  <text x="119" y="260" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">OIDC / LDAP / SMTP</text>
+  <text x="119" y="279" text-anchor="middle" fill="#8b949e" font-size="10.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">企业认证与邮件服务</text>
+
+  <!-- Column 2: RustDesk Console -->
+  <rect x="256" y="16" width="368" height="296" rx="10" fill="rgba(56,189,248,0.06)" stroke="#38bdf8" stroke-width="1.5" />
+  <rect x="268" y="25" width="132" height="22" rx="11" fill="rgba(56,189,248,0.14)" />
+  <text x="334" y="40" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">RustDesk Console</text>
+
+  <!-- Core twin pillars: Frontend + Backend -->
+  <rect x="270" y="58" width="160" height="148" rx="8" fill="#0d1117" stroke="#38bdf8" stroke-width="1.4" />
+  <text x="350" y="90" text-anchor="middle" fill="#f0f6fc" font-size="13.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Console Web 前端</text>
+  <text x="350" y="112" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">端口 21114 · Web 界面</text>
+  <line x1="286" y1="130" x2="414" y2="130" stroke="#30363d" />
+  <text x="350" y="154" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">仪表盘 · 设备与地址簿</text>
+  <text x="350" y="175" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">网页远控 · 权限与设置</text>
+
+  <rect x="448" y="58" width="162" height="148" rx="8" fill="#0d1117" stroke="#38bdf8" stroke-width="1.4" />
+  <text x="529" y="90" text-anchor="middle" fill="#f0f6fc" font-size="13.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Console API 后端</text>
+  <text x="529" y="112" text-anchor="middle" fill="#38bdf8" font-size="10.8" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">NestJS · RBAC · 远控网关</text>
+  <line x1="464" y1="130" x2="594" y2="130" stroke="#30363d" />
+  <text x="529" y="154" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">认证 · 设备与策略 · 地址簿</text>
+  <text x="529" y="175" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">审计日志 · 服务端与构建</text>
+
+  <!-- Subordinate row: Database + Optional Updater -->
+  <rect x="270" y="234" width="160" height="62" rx="8" fill="#0d1117" stroke="#30363d" />
+  <text x="350" y="260" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">数据库</text>
+  <text x="350" y="279" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">SQLite / MySQL / MariaDB</text>
+
+  <rect x="448" y="234" width="162" height="62" rx="8" fill="#0d1117" stroke="#30363d" stroke-dasharray="4 3" />
+  <text x="529" y="260" text-anchor="middle" fill="#f0f6fc" font-size="12.2" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">可选独立 Updater</text>
+  <text x="529" y="279" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">版本检查 · 校验备份与回滚</text>
+
+  <!-- Column 3: Companion Projects (databk/rustdesk-server + databk/rustdesk-generator) -->
+  <rect x="658" y="16" width="226" height="296" rx="10" fill="#161b22" stroke="#263241" />
+  <text x="672" y="38" fill="#8b949e" font-size="11.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">配套开源项目</text>
+
+  <!-- Grouped box for databk/rustdesk-server -->
+  <rect x="668" y="48" width="206" height="170" rx="9" fill="rgba(99,102,241,0.08)" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5 3" />
+  <rect x="678" y="55" width="150" height="20" rx="10" fill="rgba(129,140,248,0.18)" />
+  <text x="753" y="69" text-anchor="middle" fill="#a5b4fc" font-size="10.8" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">databk/rustdesk-server</text>
+
+  <rect x="678" y="83" width="186" height="50" rx="7" fill="#0d1117" stroke="#30363d" />
+  <text x="771" y="104" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">hbbs（ID 服务器）</text>
+  <text x="771" y="121" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">节点注册 · 管理接口 :21120</text>
+
+  <rect x="678" y="157" width="186" height="50" rx="7" fill="#0d1117" stroke="#30363d" />
+  <text x="771" y="178" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">hbbr（中继节点）</text>
+  <text x="771" y="195" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">流量中继 · 自动注册至 hbbs</text>
+
+  <!-- Card for databk/rustdesk-generator -->
+  <rect x="668" y="234" width="206" height="62" rx="8" fill="rgba(99,102,241,0.08)" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5 3" />
+  <text x="771" y="260" text-anchor="middle" fill="#a5b4fc" font-size="12" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">databk/rustdesk-generator</text>
+  <text x="771" y="279" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">GitHub Actions · 定制客户端构建</text>
+
+  <!-- Connectors (zero crossing lines) -->
+  <path d="M 210 90 L 268 90" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-zh-d)" />
+  <path d="M 210 172 L 268 172" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-zh-d)" />
+  <path d="M 430 132 L 446 132" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-zh-d)" />
+  <path d="M 468 206 L 468 214 L 236 214 L 236 265 L 212 265" stroke="#6e7681" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-d-zh-d)" />
+  <path d="M 494 206 L 494 223 L 350 223 L 350 232" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-zh-d)" />
+  <path d="M 529 206 L 529 232" stroke="#6e7681" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-d-zh-d)" />
+  <path d="M 610 108 L 676 108" stroke="#6e7681" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-d-zh-d)" />
+  <path d="M 610 146 C 642 146, 642 182, 676 182" stroke="#6e7681" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-d-zh-d)" />
+  <path d="M 771 157 L 771 135" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-zh-d)" />
+  <path d="M 610 184 C 642 184, 638 265, 666 265" stroke="#6e7681" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-d-zh-d)" />
+
+  <!-- Register label -->
+  <text x="808" y="149" text-anchor="middle" fill="#38bdf8" font-size="9.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">注册同步</text>
+
+  <!-- Footer legend -->
+  <line x1="28" y1="333" x2="54" y2="333" stroke="#58a6ff" stroke-width="1.8" />
+  <text x="62" y="337" fill="#8b949e" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">核心链路</text>
+  <line x1="168" y1="333" x2="194" y2="333" stroke="#6e7681" stroke-width="1.5" stroke-dasharray="4 3" />
+  <text x="202" y="337" fill="#8b949e" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">按需扩展 / 可选集成</text>
+  <rect x="380" y="326" width="18" height="12" rx="3" fill="rgba(99,102,241,0.08)" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="3 2" />
+  <text x="406" y="337" fill="#8b949e" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">本项目配套仓库（可按需组合）</text>
+</svg>

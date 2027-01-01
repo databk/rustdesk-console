@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="84" viewBox="0 0 460 84" fill="none" role="img" aria-label="RustDesk Console">
+  <defs>
+    <linearGradient id="rd-logo-dark" x1="70.841" y1="919.610" x2="88.963" y2="901.488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0071ff" />
+      <stop offset="100%" stop-color="#00bfe1" />
+    </linearGradient>
+  </defs>
+
+  <g transform="translate(20, 12) scale(2.307692) translate(-66.993, -897.484)">
+    <path fill="url(#rd-logo-dark)" d="m89.318 903.552-2.135 2.122c-.376.337-.558.879-.347 1.337 1.422 2.976.882 6.524-1.452 8.856-2.335 2.331-5.887 2.87-8.866 1.449-.439-.197-.954-.03-1.292.312l-2.17 2.167a1.154 1.154 0 0 0 .208 1.81 13.005 13.005 0 0 0 15.91-1.912 12.97 12.97 0 0 0 1.956-15.887 1.154 1.154 0 0 0-1.812-.254zm-18.467-2.305a12.969 12.969 0 0 0-2.02 15.885 1.154 1.154 0 0 0 1.812.254l2.124-2.11c.385-.336.572-.884.359-1.348-1.423-2.976-.884-6.524 1.451-8.856 2.334-2.332 5.887-2.871 8.866-1.45.434.194.942.033 1.281-.3l2.182-2.18a1.152 1.152 0 0 0-.208-1.81 13.009 13.009 0 0 0-15.893 1.973z" />
+  </g>
+
+  <text x="100" y="45" fill="#f0f6fc" font-size="36" font-weight="800" letter-spacing="-0.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">RustDesk Console</text>
+  <text x="102" y="67" fill="#8b949e" font-size="12.5" font-weight="600" letter-spacing="1.2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">MANAGEMENT · WEB CLIENT · SERVER OPS</text>
+</svg>

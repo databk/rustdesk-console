@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="352" viewBox="0 0 900 352" fill="none" role="img" aria-label="RustDesk Console Architecture">
+  <defs>
+    <marker id="arr-s-en-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff" />
+    </marker>
+    <marker id="arr-d-en-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e7681" />
+    </marker>
+  </defs>
+
+  <!-- Outer container -->
+  <rect x="0.5" y="0.5" width="899" height="351" rx="12" fill="#0d1117" stroke="#30363d" />
+
+  <!-- Column 1: Clients & Identity -->
+  <rect x="16" y="16" width="206" height="296" rx="10" fill="#161b22" stroke="#263241" />
+  <text x="30" y="38" fill="#8b949e" font-size="11.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Clients &amp; Identity</text>
+
+  <rect x="28" y="58" width="182" height="64" rx="8" fill="#0d1117" stroke="#30363d" />
+  <text x="119" y="85" text-anchor="middle" fill="#f0f6fc" font-size="13" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">RustDesk Clients</text>
+  <text x="119" y="104" text-anchor="middle" fill="#8b949e" font-size="10.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Win / Linux / macOS / Mobile</text>
+
+  <rect x="28" y="140" width="182" height="64" rx="8" fill="#0d1117" stroke="#30363d" />
+  <text x="119" y="167" text-anchor="middle" fill="#f0f6fc" font-size="13" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Browser</text>
+  <text x="119" y="186" text-anchor="middle" fill="#8b949e" font-size="10.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Admin UI &amp; Web Client</text>
+
+  <rect x="28" y="234" width="182" height="62" rx="8" fill="#0d1117" stroke="#30363d" stroke-dasharray="4 3" />
+  <text x="119" y="260" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">OIDC / LDAP / SMTP</text>
+  <text x="119" y="279" text-anchor="middle" fill="#8b949e" font-size="10.8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Enterprise Auth &amp; Mail</text>
+
+  <!-- Column 2: RustDesk Console -->
+  <rect x="256" y="16" width="368" height="296" rx="10" fill="rgba(56,189,248,0.06)" stroke="#38bdf8" stroke-width="1.5" />
+  <rect x="268" y="25" width="132" height="22" rx="11" fill="rgba(56,189,248,0.14)" />
+  <text x="334" y="40" text-anchor="middle" fill="#38bdf8" font-size="11.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">RustDesk Console</text>
+
+  <!-- Core twin pillars: Frontend + Backend -->
+  <rect x="270" y="58" width="160" height="148" rx="8" fill="#0d1117" stroke="#38bdf8" stroke-width="1.4" />
+  <text x="350" y="90" text-anchor="middle" fill="#f0f6fc" font-size="13.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Console Web UI</text>
+  <text x="350" y="112" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Port 21114 · Web App</text>
+  <line x1="286" y1="130" x2="414" y2="130" stroke="#30363d" />
+  <text x="350" y="154" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Dashboard · Devices · Books</text>
+  <text x="350" y="175" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Web Client · Roles &amp; Settings</text>
+
+  <rect x="448" y="58" width="162" height="148" rx="8" fill="#0d1117" stroke="#38bdf8" stroke-width="1.4" />
+  <text x="529" y="90" text-anchor="middle" fill="#f0f6fc" font-size="13.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Console API</text>
+  <text x="529" y="112" text-anchor="middle" fill="#38bdf8" font-size="10.8" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">NestJS · RBAC · WS Gateway</text>
+  <line x1="464" y1="130" x2="594" y2="130" stroke="#30363d" />
+  <text x="529" y="154" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Auth · Devices · Policies</text>
+  <text x="529" y="175" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Audit · Server &amp; Build Ops</text>
+
+  <!-- Subordinate row: Database + Optional Updater -->
+  <rect x="270" y="234" width="160" height="62" rx="8" fill="#0d1117" stroke="#30363d" />
+  <text x="350" y="260" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Database</text>
+  <text x="350" y="279" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">SQLite / MySQL / MariaDB</text>
+
+  <rect x="448" y="234" width="162" height="62" rx="8" fill="#0d1117" stroke="#30363d" stroke-dasharray="4 3" />
+  <text x="529" y="260" text-anchor="middle" fill="#f0f6fc" font-size="12.2" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Optional Updater</text>
+  <text x="529" y="279" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Verify · Backup · Rollback</text>
+
+  <!-- Column 3: Companion Projects (databk/rustdesk-server + databk/rustdesk-generator) -->
+  <rect x="658" y="16" width="226" height="296" rx="10" fill="#161b22" stroke="#263241" />
+  <text x="672" y="38" fill="#8b949e" font-size="11.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Companion Projects</text>
+
+  <!-- Grouped box for databk/rustdesk-server -->
+  <rect x="668" y="48" width="206" height="170" rx="9" fill="rgba(99,102,241,0.08)" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5 3" />
+  <rect x="678" y="55" width="150" height="20" rx="10" fill="rgba(129,140,248,0.18)" />
+  <text x="753" y="69" text-anchor="middle" fill="#a5b4fc" font-size="10.8" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">databk/rustdesk-server</text>
+
+  <rect x="678" y="83" width="186" height="50" rx="7" fill="#0d1117" stroke="#30363d" />
+  <text x="771" y="104" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">hbbs (ID Server)</text>
+  <text x="771" y="121" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">ID Registry · Mgmt API :21120</text>
+
+  <rect x="678" y="157" width="186" height="50" rx="7" fill="#0d1117" stroke="#30363d" />
+  <text x="771" y="178" text-anchor="middle" fill="#f0f6fc" font-size="12.5" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">hbbr (Relay Nodes)</text>
+  <text x="771" y="195" text-anchor="middle" fill="#8b949e" font-size="10.3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Traffic Relay · Auto-registers</text>
+
+  <!-- Card for databk/rustdesk-generator -->
+  <rect x="668" y="234" width="206" height="62" rx="8" fill="rgba(99,102,241,0.08)" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="5 3" />
+  <text x="771" y="260" text-anchor="middle" fill="#a5b4fc" font-size="12" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">databk/rustdesk-generator</text>
+  <text x="771" y="279" text-anchor="middle" fill="#8b949e" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">GitHub Actions · Custom Clients</text>
+
+  <!-- Connectors (zero crossing lines) -->
+  <path d="M 210 90 L 268 90" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-en-d)" />
+  <path d="M 210 172 L 268 172" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-en-d)" />
+  <path d="M 430 132 L 446 132" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-en-d)" />
+  <path d="M 468 206 L 468 214 L 236 214 L 236 265 L 212 265" stroke="#6e7681" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#arr-d-en-d)" />
+  <path d="M 494 206 L 494 223 L 350 223 L 350 232" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-en-d)" />
+  <path d="M 529 206 L 529 232" stroke="#6e7681" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-d-en-d)" />
+  <path d="M 610 108 L 676 108" stroke="#6e7681" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arr-d-en-d)" />
+  <path d="M 610 146 C 642 146, 642 182, 676 182" stroke="#6e7681" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-d-en-d)" />
+  <path d="M 771 157 L 771 135" stroke="#58a6ff" stroke-width="1.6" marker-end="url(#arr-s-en-d)" />
+  <path d="M 610 184 C 642 184, 638 265, 666 265" stroke="#6e7681" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arr-d-en-d)" />
+
+  <!-- Register label -->
+  <text x="808" y="149" text-anchor="middle" fill="#38bdf8" font-size="9.5" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Register</text>
+
+  <!-- Footer legend -->
+  <line x1="28" y1="333" x2="54" y2="333" stroke="#58a6ff" stroke-width="1.8" />
+  <text x="62" y="337" fill="#8b949e" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Core data flow</text>
+  <line x1="168" y1="333" x2="194" y2="333" stroke="#6e7681" stroke-width="1.5" stroke-dasharray="4 3" />
+  <text x="202" y="337" fill="#8b949e" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Optional profile / integration</text>
+  <rect x="380" y="326" width="18" height="12" rx="3" fill="rgba(99,102,241,0.08)" stroke="#818cf8" stroke-width="1.2" stroke-dasharray="3 2" />
+  <text x="406" y="337" fill="#8b949e" font-size="11" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">Companion databk repos</text>
+</svg>

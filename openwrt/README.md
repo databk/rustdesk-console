@@ -1,69 +1,38 @@
-# Native OpenWrt package
+# Native OpenWrt Package
 
-These SDK package definitions include the Console API, its private Node runtime
-and the native web frontend. `luci-app-rustdesk-console` adds a configuration page under
-**Services → RustDesk Console**. It does not install hbbs/hbbr or change network,
-DHCP, DNS, firewall or uhttpd configuration.
+**English** · [简体中文](README.zh-CN.md)
 
-Tested targets are OpenWrt **25.12.6 / x86_64 / APK** (actual VM installation,
-procd, browser login and service restart) and **25.12.6 / aarch64_generic / APK**
-(full QEMU guest, procd, HTTP login, service restart, reboot and persistence).
-ARM64 hardware, other ARM64 package architectures and 24.10/IPK remain untested.
-This partially addresses [issue #287](https://github.com/databk/rustdesk-console/issues/287);
-automatic release publishing and additional package targets remain future work.
+[Home](../README.md) · [Operations Guide](../docs/guide.md)
 
-Both environments had 1 GiB RAM. The installed application occupies about
-184 MiB, and the backend used approximately 170 MiB RSS in idle samples.
-These samples do not establish a minimum memory requirement or a load limit.
+These OpenWrt SDK package definitions bundle the RustDesk Console API, its private Node runtime, and the native web frontend. `luci-app-rustdesk-console` adds a **Services → RustDesk Console** settings page in LuCI.
 
-## Why a private runtime
+The packages do **not** install `hbbs`/`hbbr` and never change your network, DHCP, DNS, firewall, or `uhttpd` settings. This work partially addresses [issue #287](https://github.com/databk/rustdesk-console/issues/287); automated stable release publishing and additional package targets remain planned work.
 
-The tested 1.11.0 ARM64 musl SEA release failed to load sqlite3 and sharp, while
-both worked with the unmodified Node runtime. `npm run build:openwrt` distributes the original Node
-binary with a bundled JavaScript entry point and native modules. It uses no
-system Node package and installs everything beneath `/usr/lib/rustdesk-console`.
+---
 
-The SDK normalizes Alpine's `libc.musl-*.so.1` dependencies to OpenWrt's `libc.so`
-**in package files only**. Target libc files are never replaced. Validate the
-final APK after this transformation, not just its input bundle.
+## Tested Targets and Resource Footprint
 
-## Build
+| Target | Format | Verification Scope |
+| :--- | :--- | :--- |
+| **OpenWrt 25.12.6 / `x86_64`** | APK | Real VM install, `procd`, browser login, service restart, LuCI save/apply |
+| **OpenWrt 25.12.6 / `aarch64_generic`** | APK | Full QEMU VM, `procd`, HTTP login, service restart, full reboot, persistence |
+| **Physical ARM64 / other ARM64 arches / 24.10** | APK / IPK | Untested |
 
-1. In a Linux musl environment for the target architecture (Node 24), run
-   `npm ci && npm run build:openwrt`. The result is `dist-sea/`; this name is shared
-   with the existing build tooling. This command also runs native-module,
-   database migration and HTTP health checks against the resulting launcher.
-2. Download and verify the matching musl release bundle from
-   [rustdesk-console-web](https://github.com/databk/rustdesk-console-web/releases).
-   The tested frontend is **1.7.0**. Extract it separately.
-3. Use the official SDK for the intended OpenWrt release and architecture. Copy
-   `rustdesk-console/` and `luci-app-rustdesk-console/` into its `package/`
-   directory. Install the SDK's LuCI feed if building from a clean SDK.
-4. Select both packages as modules, run `make defconfig`, then:
+- **Test environment**: Both test setups had `1 GiB` of RAM.
+- **Disk & memory usage**: Installed files take about `184 MiB` of disk space, and the backend used roughly `170 MiB` RSS while idle.
+- **Reference only**: These numbers are sample measurements, not a strict minimum memory requirement or load limit.
 
-   ```sh
-   make package/rustdesk-console/compile V=s \
-     CONSOLE_BUNDLE=/absolute/path/dist-sea WEB_BUNDLE=/absolute/path/web
-   make package/luci-app-rustdesk-console/compile V=s \
-     CONSOLE_BUNDLE=/absolute/path/dist-sea WEB_BUNDLE=/absolute/path/web
-   ```
+---
 
-SDK paths must not contain spaces. `Dockerfile.sdk` supplies a Debian build
-environment; use a Docker volume for the SDK and mount Windows sources as input.
-The SDK supplies package architecture, libc/libgcc/libstdcpp dependency names,
-conffiles and service lifecycle scripts. Bundle metadata and ELF architecture
-are checked before packaging. Backend version must match `PKG_VERSION`.
+## Install and Configure
 
-## Install and configure
+### 1. Pre-Install Checks and APK Installation
 
-Inspect the package transaction before applying it. For a locally built unsigned
-APK, verify its SHA-256 against the build output before using `--allow-untrusted`.
-Do not perform a blanket package upgrade as part of Console installation.
+- **Verify unsigned APKs**: For locally built unsigned packages, verify each APK's SHA-256 checksum against the build output before using `--allow-untrusted`.
+- **Preview before installing**: Run `--simulate` first to preview package changes before installing, and avoid running a full system upgrade alongside Console installation.
+- **Match target architecture**: Check `/etc/apk/arch` and only install packages built with that target's SDK. An `aarch64_generic` APK does not work on `aarch64_cortex-a53` — never override the package manager's architecture checks.
 
-Check `/etc/apk/arch` and use a package from that target's SDK. An
-`aarch64_generic` APK is not a package for `aarch64_cortex-a53`; do not override
-the package manager's architecture checks. On OpenWrt 25.12, with matching
-packages in the current directory and official dependency repositories available:
+On OpenWrt 25.12, with matching packages in the current directory and official dependency feeds available:
 
 ```sh
 apk update
@@ -71,66 +40,132 @@ apk --allow-untrusted add --simulate ./rustdesk-console-*.apk ./luci-app-rustdes
 apk --allow-untrusted add ./rustdesk-console-*.apk ./luci-app-rustdesk-console-*.apk
 ```
 
-Installation creates a dedicated `rustdesk-console` account. The UCI default
-`enabled=0` prevents the standard OpenWrt post-install hook from starting it.
+Installation creates a dedicated `rustdesk-console` system user and leaves UCI set to `enabled=0` by default so OpenWrt's standard post-install hook does not start the service automatically.
 
-The initial administrator is created from the web UI. Before starting the
-service, restrict access to the web port to trusted clients (for example via a
-firewall rule): anyone who can reach the router's web address before setup
-completes can create the administrator account. Open the Console promptly,
-complete the setup form, and use the account you choose before allowing the
-intended LAN clients. First start generates the JWT secret in
-`/etc/rustdesk-console/credentials` (root-only, mode 0600).
+### 2. Enable on LAN and Complete Setup
 
-To enable on a LAN address (replace the example address with the router's LAN IP):
+By default, the web frontend binds to loopback until configured. Set `bind_addr` to your router's LAN IP, enable and start the service, and open `http://<router-ip>:21114/setup` promptly to create the first administrator account:
 
 ```sh
 uci set rustdesk-console.main.bind_addr='192.168.1.1'
 uci set rustdesk-console.main.enabled='1'
 uci commit rustdesk-console
 /etc/init.d/rustdesk-console start
+
+# Verify service status and startup logs
+/etc/init.d/rustdesk-console status
+logread -e rustdesk-console
 ```
 
-The web frontend uses port **21114**. The API uses **127.0.0.1:21120**. Both are
-configurable; neither should overlap another service. The backend supports `HOST`
-explicitly. The default web bind is loopback until configured.
+First startup automatically generates the JWT secret in `/etc/rustdesk-console/credentials` (root-only, mode `0600`).
 
-Data defaults to `/srv/rustdesk-console`, owned by the dedicated service account.
-Unlike OpenWrt's usual `/var -> /tmp`, this is persistent on the root filesystem.
-An external persistent directory under `/mnt` or `/opt` can be configured.
-Confirm the mount before enabling the service. Do not use temporary storage.
+> [!NOTE]
+> Avoid exposing unencrypted port `21114` directly on WAN. Keep Console bound to your LAN interface or put an HTTPS reverse proxy in front of it.
 
-The procd service limits the JavaScript heap to 128 MiB by default (this is not
-a total RSS limit), lowers process priority and bounds crash retries. It runs
-migrations before serving requests. Each restart first retains the stopped
-SQLite database and journals under `pre-migration/`. This is one local recovery
-copy, not a backup history. Stop the service and take a separate data backup
-before package upgrades or moving the data directory.
+### 3. Ports, Storage, and Runtime Limits
+
+| Setting | Default / Behavior |
+| :--- | :--- |
+| **Web frontend port** | `21114` (configurable; binds to loopback until `bind_addr` is set; avoid port conflicts) |
+| **Backend API** | `127.0.0.1:21120` (configurable; backend supports `HOST` explicitly; avoid port conflicts) |
+| **Credentials** | `/etc/rustdesk-console/credentials` (generated on first start, root-only, mode `0600`) |
+| **Data directory** | `/srv/rustdesk-console` (owned by `rustdesk-console`, stored persistently on rootfs rather than `/var -> /tmp`) |
+| **External storage** | Configurable under `/mnt` or `/opt` — confirm the mount is active before enabling; never use temporary memory storage |
+| **`procd` safeguards** | Caps JS heap at `128 MiB` (not a total RSS limit), lowers process priority, limits crash retries, and runs migrations before serving |
+| **Pre-restart backup** | Copies the stopped SQLite database and journals to `pre-migration/` on each restart (a single pre-restart local backup copy, not a full backup history) |
+
+### 4. Backup, Upgrades, and Uninstall
+
+- **Before upgrading or moving data**: Stop the service first, then take a separate backup of your configured `rustdesk-console.main.data_dir` (default `/srv/rustdesk-console`) and `/etc/rustdesk-console`, and verify the archive contents before upgrading.
+- **Upgrades**: The built-in systemd/Docker updater is disabled on OpenWrt; upgrade through OpenWrt packages instead.
+- **Uninstall**: Removing the packages stops Console while leaving your configured `data_dir` (default `/srv/rustdesk-console`) and `/etc/rustdesk-console` intact until you remove them manually.
+
+**Backup and upgrade:**
 
 ```sh
+# 1. Stop the service, back up the configured data directory and credentials, and verify the archive
 /etc/init.d/rustdesk-console stop
-# Back up /srv/rustdesk-console and /etc/rustdesk-console before upgrading.
+DATA_DIR="$(uci -q get rustdesk-console.main.data_dir || echo /srv/rustdesk-console)"
+BACKUP="/root/rustdesk-console-backup-$(date +%Y%m%d).tar.gz"
+tar -czf "$BACKUP" "$DATA_DIR" /etc/rustdesk-console
+tar -tzf "$BACKUP" | head
+
+# 2. Verify checksums, install the new APKs, and start the service
+apk --allow-untrusted add ./rustdesk-console-*.apk ./luci-app-rustdesk-console-*.apk
+/etc/init.d/rustdesk-console start
 ```
 
-Uninstalling the packages stops Console and leaves its database and generated
-credentials. Cleanup of those files is a separate, explicit action. The built-in
-systemd/Docker updater is not enabled for this installation; use OpenWrt packages.
+**Uninstall (keeps data and credentials until manually removed):**
+
+```sh
+apk del luci-app-rustdesk-console rustdesk-console
+```
+
+---
+
+## Why a Private Runtime
+
+The tested `1.11.0` ARM64 musl SEA binary failed to load `sqlite3` and `sharp`, whereas both worked reliably with the unmodified Node runtime.
+
+- **Bundled private runtime**: `npm run build:openwrt` packages the original Node binary together with the bundled JavaScript entry point and native modules under `/usr/lib/rustdesk-console`, so no system Node package is required.
+
+> [!IMPORTANT]
+> The SDK rewrites Alpine's `libc.musl-*.so.1` dependencies to OpenWrt's `libc.so` **inside the packaged files only** — the router's system libc is never touched. Always test the final built APK after this step instead of relying only on checks of the input bundle.
+
+---
+
+## Build from the OpenWrt SDK
+
+1. **Build the backend bundle**: In a Linux musl environment matching the target architecture (Node 24), build the runtime bundle into `dist-sea/` (shared with existing build tooling; the command also verifies native modules, database migrations, and the HTTP health check against the generated launcher):
+
+   ```sh
+   npm ci && npm run build:openwrt
+   ```
+
+2. **Fetch the frontend bundle**: Download and verify the matching musl release archive from [rustdesk-console-web](https://github.com/databk/rustdesk-console-web/releases) (tested frontend: **1.7.0**), then extract it into a dedicated directory:
+
+   ```sh
+   mkdir -p /absolute/path/web
+   tar -xzf rustdesk-console-web-*.tar.gz -C /absolute/path/web
+   ```
+
+3. **Prepare the OpenWrt SDK**: Download and extract the official SDK for your target OpenWrt release and architecture, copy `openwrt/rustdesk-console` and `openwrt/luci-app-rustdesk-console` into `package/`, and install the SDK's LuCI feed (required when starting from a fresh SDK):
+
+   ```sh
+   cp -r openwrt/rustdesk-console openwrt/luci-app-rustdesk-console /path/to/sdk/package/
+   cd /path/to/sdk
+   ./scripts/feeds update luci && ./scripts/feeds install -a -p luci
+   ```
+
+4. **Select and compile both packages**: Open `menuconfig` to select `rustdesk-console` (under **Network**) and `luci-app-rustdesk-console` (under **LuCI → 3. Applications**) as modules (`M`), run `make defconfig`, and compile:
+
+   ```sh
+   make menuconfig
+   make defconfig
+   make package/rustdesk-console/compile V=s \
+     CONSOLE_BUNDLE=/absolute/path/dist-sea WEB_BUNDLE=/absolute/path/web
+   make package/luci-app-rustdesk-console/compile V=s \
+     CONSOLE_BUNDLE=/absolute/path/dist-sea WEB_BUNDLE=/absolute/path/web
+   ```
+
+- **Build environment notes**: SDK paths must not contain spaces. `Dockerfile.sdk` provides a Debian build environment; keep the SDK in a Docker volume and mount Windows source directories as input.
+- **Automated packaging checks**: The SDK supplies the package architecture, `libc`/`libgcc`/`libstdcpp` dependency names, conffiles, and service scripts. Bundle metadata and ELF architecture are checked before packaging, and the backend version must match `PKG_VERSION`.
+
+---
 
 ## Validation
 
-`scripts/test-runtime.mjs` exercises the final runtime's sqlite3 write/read, sharp
-resize/PNG decode, migrations and bound HTTP health endpoint. Run it with the
-bundle path in the corresponding target userland.
+- **Runtime self-test (`scripts/test-runtime.mjs`)**: Checks the final runtime's `sqlite3` read/write, `sharp` resize/PNG decode, migrations, and HTTP health endpoint. Run it with the bundle path inside the matching target userland.
+- **Live `x86_64` VM record (2026-11-11)**: Verified the `x86_64` APK on a running OpenWrt `25.12.6` VM — covering `procd` startup, browser login, service restart with account retention, and LuCI save/apply to disable and re-enable Console. Network, DHCP, firewall, and `uhttpd` config hashes stayed unchanged (that VM was not rebooted).
+- **ARM64 validation**: Verified in the isolated QEMU VM below; no physical ARM64 router was available, and its LuCI page has not been separately tested in a browser.
 
-`test-package.sh` and `test-installed.mjs` run in a disposable rootfs: they verify
-the installed launcher and permissions, run both processes as the package account,
-check the web proxy and login, restart them, and check owner/data retention.
-The test requires `OPENWRT_PACKAGE_TEST=1` and environment snapshots prepared by
-the test shell. Container tests do not exercise procd supervision or reboot; those
-results must be recorded separately on an OpenWrt system.
+> [!WARNING]
+> The package directory must contain **exactly one** version of each Console package. Never run the destructive container install/uninstall test below on an active router.
 
-The package directory must contain exactly one version of each Console package.
-Do not run this destructive install/uninstall test on an existing router:
+<details>
+<summary>Temporary container package test (<code>test-package.sh</code> &amp; <code>test-installed.mjs</code>)</summary>
+
+Runs inside a temporary isolated environment to check the installed launcher and file permissions, start both processes as the `rustdesk-console` user, verify the web proxy and login flow, restart services, and confirm file ownership and data retention. Requires `OPENWRT_PACKAGE_TEST=1` and environment snapshots prepared by the test script. Container tests do not cover `procd` supervision or full reboots; test those separately on a real OpenWrt system.
 
 ```sh
 docker build -f openwrt/Dockerfile.test -t console-openwrt-test openwrt
@@ -140,32 +175,21 @@ docker run --rm --network none --cpus 2 --memory 768m \
   console-openwrt-test sh /repo/openwrt/test-package.sh
 ```
 
-On 2026-11-11, the x86_64 APK was also tested on a running OpenWrt 25.12.6 VM:
-procd startup, browser login, service restart with account retention, and LuCI
-save/apply to disable and re-enable Console. Network, DHCP, firewall and uhttpd
-configuration hashes were unchanged. That router was not rebooted. ARM64 testing
-uses the isolated VM below; no physical ARM64 device was available, and its LuCI
-page has not been separately exercised in a browser.
+</details>
 
-### Full ARM64 VM
+<details>
+<summary>Full ARM64 QEMU VM test (<code>test-qemu.py</code>)</summary>
 
-`test-qemu.py` boots the official OpenWrt ARM system-ready image with QEMU's
-`virt` machine and Cortex-A53 CPU. It tests the final `aarch64_generic` APK in
-a real guest kernel: disabled installation, procd startup as the service user,
-SQLite/sharp, frontend HTTP and login, service restart, guest reboot, persistence
-and uninstall. It creates disposable disks and supplies no network interface.
-It does not emulate a particular Rockchip or Qualcomm router board.
+Boots the official OpenWrt ARM system-ready image with QEMU's `virt` machine and Cortex-A53 CPU to test the final `aarch64_generic` APK inside a real guest kernel: disabled install, `procd` startup as the service user, SQLite/`sharp`, frontend HTTP and login, service restart, full VM reboot, persistence, and uninstall. Uses temporary disks with no network interface and does not emulate a specific Rockchip or Qualcomm router board.
 
-Prepare an artifact directory with these verified files from the
-[OpenWrt 25.12.6 armsr/armv8 release](https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/):
+Prepare an artifact directory containing these verified files from the [OpenWrt 25.12.6 armsr/armv8 release](https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/):
 
-| Local filename | Release filename | SHA-256 |
-| --- | --- | --- |
+| Local Filename | Release Filename | SHA-256 |
+| :--- | :--- | :--- |
 | `kernel.bin` | `openwrt-25.12.6-armsr-armv8-generic-kernel.bin` | `2b9ce48df5536e993ee691339057828488e4a31be9c2bb5d3f6120f1135fcbb0` |
 | `rootfs.img.gz` | `openwrt-25.12.6-armsr-armv8-generic-ext4-rootfs.img.gz` | `3f25a4ee0537f0a4336833047d7933e884c29450eefb7ac758155cbd0f5278d3` |
 
-Fetch `libstdcpp6`, `luci-base` and their dependencies into `deps/` under that
-directory. For example, with Docker's ARM emulation enabled:
+Download `libstdcpp6`, `luci-base`, and their dependencies into `$ARM_ARTIFACTS/deps` (with Docker ARM emulation enabled), then run the QEMU suite:
 
 ```sh
 mkdir -p "$ARM_ARTIFACTS/deps"
@@ -182,10 +206,7 @@ docker run --rm --network none --cpus 2 --memory 2g \
     --artifacts /artifacts --packages /packages --work /work/run-1
 ```
 
-Set `ARM_ARTIFACTS` to an absolute directory first. The rootfs container uses
-OpenWrt's `aarch64_generic` image architecture label; do not override it with
-Docker's `--platform linux/arm64`. The runner refuses to overwrite a nonempty
-work directory. Use a new run directory for each attempt. Success ends with
-`ARM64_VM_PACKAGE_TEST_OK`; complete serial output stays in the work volume.
-This validates the tested package ABI, not all ARM64 boards or the separate
-`aarch64_cortex-a53` package architecture.
+- **Run notes**: Set `ARM_ARTIFACTS` to an absolute path first. Do **not** override the rootfs image's OpenWrt `aarch64_generic` architecture label with Docker's `--platform linux/arm64`.
+- **Work directory & output**: The runner refuses to overwrite a nonempty work directory; use a fresh run subdirectory each time. A passing run ends with `ARM64_VM_PACKAGE_TEST_OK`, and full serial logs stay saved in the work volume. This validates the tested package ABI, not all ARM64 boards or the separate `aarch64_cortex-a53` package architecture.
+
+</details>
