@@ -148,7 +148,7 @@ COMPOSE_PROFILES=updater
 <details>
 <summary>按需启用：配套 RustDesk 服务端（<code>server</code> profile — <code>databk/rustdesk-server</code>）</summary>
 
-`server` profile 启动本项目配套维护的 [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) 镜像（包含内置 `/v1` 管理 API 的 `hbbs` 和 `hbbr`），与标准 RustDesk 客户端协议完全兼容。
+`server` profile 启动本项目配套维护的 [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) 镜像（包含内置 `/v1` 管理 API 与网页远控 P2P 模式支持的 `hbbs` 和 `hbbr`），与标准 RustDesk 客户端协议完全兼容。
 
 在 `.env` 中加入以下配置（如需同时开启界面一键更新，改为 `COMPOSE_PROFILES=server,updater`）：
 
@@ -525,7 +525,7 @@ SERVER_MANAGEMENT_TOKEN=至少32位随机字符串
    - `web_client.connect`：发起网页远程桌面
    - `web_client.file_transfer`：使用网页文件传输通道（需同角色具备 `web_client.connect`）
    - `web_client.view_camera`：查看远端摄像头（需同角色具备 `web_client.connect`）
-5. （可选）按需开启 **WebRTC P2P 直连加速**与自定义 **STUN/TURN ICE 服务器**：开启后桌面会话与 RustDesk 1.5.0+ 被控端优先尝试 P2P 直连，失败自动回退到中继模式（经控制台转发）；文件通道与摄像头会话始终走中继模式（经控制台转发）。需注意：P2P 数据流量不经过 Console 网关，取消权限依赖浏览器每 15 秒轮询一次会话状态并主动断开；对网络层强制切断有严格合规要求时请保持 WebRTC P2P 关闭。
+5. （可选）按需开启 **网页远控 P2P 模式（WebRTC 直连加速）**与自定义 **STUN/TURN ICE 服务器**：普通中继模式兼容原版开源 `hbbs`/`hbbr`，启用 P2P 模式则需搭配支持完整 WebRTC SDP 与双向 Trickle ICE 转发的 `hbbs`（即包含完整 Trickle ICE 修复的 `databk/rustdesk-server`，`hbbr` 无需改动）以及 RustDesk `1.5.0+` 被控端。开启后桌面会话会优先尝试 P2P 直连，服务端或被控端不支持以及直连失败时均自动回退到中继模式（经控制台转发）；文件通道与摄像头会话始终走中继模式。需注意：P2P 数据流量不经过 Console 网关，取消权限依赖浏览器每 15 秒轮询一次会话状态并主动断开；对网络层强制切断有严格合规要求时请保持关闭。
 6. 确保外层反向代理正确转发 `/api/web-client/socket` 的 WebSocket Upgrade 并保留原始 `Origin`（无需对外公开 `/ws/id` 或 `/ws/relay`）。如需防止浏览器绕过 Console 直接连接服务端，请关闭 `21118`/`21119` 对公网的浏览器直连入口。
 
 完整授权模型、安全边界与 Nginx 配置见 [网页远控权限、P2P 与审计说明](web-client-integration.zh-CN.md) 与 [网页远控网关部署](../deploy/web-client-gateway/README.zh-CN.md)。

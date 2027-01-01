@@ -61,7 +61,7 @@ Browser-based initial admin setup, OIDC single sign-on, LDAP / Active Directory 
 <td width="50%" valign="top">
 
 ### 🌐 Browser Remote Control & WebRTC P2P
-Control desktops, transfer files, and view cameras directly from the browser with separate per-capability permissions. Includes optional WebRTC P2P acceleration, custom STUN/TURN servers, live quality monitoring, and connectivity checks.
+Control desktops, transfer files, and view cameras directly from the browser with separate per-capability permissions. Relay mode works with vanilla OSS servers; optional Web Client P2P mode (paired with `databk/rustdesk-server` and RustDesk `1.5.0+` endpoints) adds WebRTC direct acceleration, custom STUN/TURN, live quality monitoring, and connectivity checks.
 
 </td>
 <td width="50%" valign="top">
@@ -253,11 +253,12 @@ CONSOLE_IMAGE_REGISTRY=ghcr.io
 
 ### 🖥️ 4. Optional Service: `server` (Bundled `databk/rustdesk-server`)
 
-Adding `server` to `COMPOSE_PROFILES` deploys [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) (`hbbs` + `hbbr`) alongside Console. It stays fully compatible with standard RustDesk clients while adding built-in management features:
+Adding `server` to `COMPOSE_PROFILES` deploys [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server) (`hbbs` + `hbbr`) alongside Console. It stays fully compatible with standard RustDesk clients while adding built-in management features and Web Client P2P mode support:
 
 | Capability | Vanilla OSS `hbbs` / `hbbr` | Bundled `databk/rustdesk-server` (`server`) |
 | :--- | :---: | :--- |
-| Standard RustDesk client protocol | ✅ | ✅ Full compatibility |
+| Standard RustDesk protocol & Web Client relay | ✅ | ✅ Full compatibility |
+| Web Client P2P mode | ❌ | ✅ Browser direct P2P (`hbbs` adds WebRTC SDP & bidirectional Trickle ICE forwarding; requires RustDesk `1.5.0+` endpoints; vanilla OSS falls back to relay mode) |
 | Built-in `/v1` management API & Web UI | ❌ | ✅ Node status, config editor & live logs |
 | Multi-relay (`hbbr`) management | ❌ | ✅ Auto-registers with `hbbs` (no extra per-node services required) |
 | Active relay sessions & IP/ID bans | ❌ | ✅ Disconnect sessions and sync ban rules across all relays |

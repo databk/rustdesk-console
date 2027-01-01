@@ -61,7 +61,7 @@
 <td width="50%" valign="top">
 
 ### 🌐 浏览器网页远控与 WebRTC P2P
-直接在浏览器内远程控制桌面、传输文件或查看摄像头，支持按功能独立授权；内置可选 WebRTC P2P 直连加速、自定义 STUN/TURN 服务、实时帧率与延迟监控以及链路连通性检测。
+直接在浏览器内远程控制桌面、传输文件或查看摄像头，支持按功能独立授权；中继模式兼容原版开源服务端，开启网页远控 P2P 模式（搭配 `databk/rustdesk-server` 与 RustDesk `1.5.0+` 被控端）支持 WebRTC 直连加速、自定义 STUN/TURN、实时画质监控与链路检测。
 
 </td>
 <td width="50%" valign="top">
@@ -253,11 +253,12 @@ CONSOLE_IMAGE_REGISTRY=crpi-8wc5qc1w5xy96oh3.cn-hangzhou.personal.cr.aliyuncs.co
 
 ### 🖥️ 4. 可选服务：`server`（配套 `databk/rustdesk-server`）
 
-在 `COMPOSE_PROFILES` 中启用 `server` 后，Compose 会一并部署本项目维护的 [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server)（`hbbs` + `hbbr`）。它与标准 RustDesk 客户端完全兼容，并补齐了原版开源服务端缺少的网页管理能力：
+在 `COMPOSE_PROFILES` 中启用 `server` 后，Compose 会一并部署本项目维护的 [`databk/rustdesk-server`](https://hub.docker.com/r/databk/rustdesk-server)（`hbbs` + `hbbr`）。它与标准 RustDesk 客户端完全兼容，并补齐了原版开源服务端缺少的网页管理与网页远控 P2P 模式支持：
 
 | 能力项 | 原版开源 `hbbs` / `hbbr` | 配套 `databk/rustdesk-server`（`server`） |
 | :--- | :---: | :--- |
-| 标准 RustDesk 客户端协议 | ✅ | ✅ 完全兼容 |
+| 标准 RustDesk 客户端协议与网页远控中继 | ✅ | ✅ 完全兼容 |
+| 网页远控 P2P 模式 | ❌ | ✅ 支持浏览器 P2P 直连（`hbbs` 补齐 WebRTC SDP 与双向 Trickle ICE 转发，需 RustDesk `1.5.0+` 被控端；原版服务端将自动回退中继模式） |
 | 内置 `/v1` 管理 API 与网页界面 | ❌ | ✅ 查看节点状态、在线修改配置与实时日志 |
 | 多中继节点（`hbbr`）集中管理 | ❌ | ✅ 自动向 `hbbs` 注册，无需在各节点单独安装额外服务 |
 | 活跃中继会话与黑名单同步 | ❌ | ✅ 一键断开会话，设备 ID / IP 黑名单自动同步至全部中继 |
